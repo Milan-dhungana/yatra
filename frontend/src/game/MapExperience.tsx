@@ -106,6 +106,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
   const setBikeMotion = useGame((s) => s.setBikeMotion);
   const setRoute = useGame((s) => s.setRoute);
   const setSpeed = useGame((s) => s.setSpeed);
+  const setHeading = useGame((s) => s.setHeading);
   const routeRequestId = useGame((s) => s.routeRequestId);
 
   useEffect(() => { active.current = started; }, [started]);
@@ -306,8 +307,10 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
       const state = useGame.getState();
       if (active.current && !state.paused && mapReady.current) {
         velocity.current = stepMotorcycleSpeed(velocity.current, input.forward, input.brake, input.boost, dt);
+        if (Math.abs(velocity.current) < 0.02 && input.forward === 0 && !input.brake) velocity.current = 0;
         const yawRate = motorcycleYawRate(velocity.current, input.turn);
         heading.current = (heading.current - yawRate * 180 / Math.PI * dt + 360) % 360;
+        setHeading(Math.round(heading.current));
         const travelDirection = velocity.current >= 0 ? heading.current : heading.current + 180;
         const position = moveBy(state.playerPosition, travelDirection, Math.abs(velocity.current) * dt);
         const currentMap = map.current;
@@ -333,7 +336,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
           }
         }
         setSpeed(Math.round(Math.abs(velocity.current) * 3.6));
-        setBikeMotion(motorcycleLean(velocity.current, yawRate), input.wheelie && input.forward > 0 && velocity.current > 3 ? 1 : 0, input.brake ? 1 : 0);
+        setBikeMotion(motorcycleLean(velocity.current, yawRate), input.wheelie && input.forward > 0 && velocity.current > 1.5 ? 0.85 : 0, input.brake && velocity.current > 6 ? 0.5 : 0);
       } else {
         velocity.current *= Math.pow(0.05, dt);
         setSpeed(Math.round(Math.abs(velocity.current) * 3.6));
@@ -343,7 +346,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
     };
     frame = requestAnimationFrame(drive);
     return () => cancelAnimationFrame(frame);
-  }, [camera, setBikeMotion, setPlayerPosition, setSpeed]);
+  }, [camera, setBikeMotion, setHeading, setPlayerPosition, setSpeed]);
 
   return <div className="geographic-scene" data-time={timeOfDay}>
     <div ref={container} className="geographic-map" aria-label="Interactive 3D street world of Kathmandu Valley and Pokhara, Nepal" data-map-provider={MAPBOX_TOKEN ? 'mapbox' : 'maptoolkit-openstreetmap'} />

@@ -17,16 +17,16 @@ function limb(from: [number, number, number], to: [number, number, number], colo
 
 export default function RiderModel() {
   const helmet = useRef<THREE.Group>(null);
-  const bikeLean = useGame((state) => state.bikeLean);
-  const wheelie = useGame((state) => state.wheelie);
   const torso = useMemo(() => new THREE.Vector3(0, 1.63, -0.04), []);
 
   useFrame(({ clock }, delta) => {
     if (!helmet.current) return;
+    const { bikeLean, wheelie } = useGame.getState();
+    const dt = Math.min(delta, 0.05);
     const bob = Math.sin(clock.elapsedTime * 7) * 0.012;
     helmet.current.position.y = 2.12 + bob;
-    helmet.current.rotation.z = THREE.MathUtils.damp(helmet.current.rotation.z, -bikeLean * 0.2, 6, delta);
-    helmet.current.rotation.x = THREE.MathUtils.damp(helmet.current.rotation.x, wheelie * 0.05, 5, delta);
+    helmet.current.rotation.z = THREE.MathUtils.damp(helmet.current.rotation.z, -bikeLean * 0.15, 6, dt);
+    helmet.current.rotation.x = THREE.MathUtils.damp(helmet.current.rotation.x, wheelie * 0.05, 5, dt);
   });
 
   return <group>
@@ -42,10 +42,6 @@ export default function RiderModel() {
     {limb([-0.34, 1.46, 0.31], [-0.4, 1.08, 0.61], '#3c3028')}
     {limb([0.24, 1.83, 0.02], [0.34, 1.46, 0.31], '#47392e')}
     {limb([0.34, 1.46, 0.31], [0.4, 1.08, 0.61], '#3c3028')}
-    <mesh position={[0, 2.12, 0.15]} castShadow>
-      <sphereGeometry args={[0.29, 18, 14]} />
-      <meshStandardMaterial color="#d5b990" roughness={0.65} />
-    </mesh>
     <group ref={helmet} position={[0, 2.12, 0.15]}>
       <mesh castShadow><sphereGeometry args={[0.3, 18, 14]} /><meshStandardMaterial color="#8b3028" roughness={0.62} /></mesh>
       <mesh position={[0, -0.04, 0.24]}><boxGeometry args={[0.34, 0.1, 0.05]} /><meshStandardMaterial color="#202626" metalness={0.2} roughness={0.25} /></mesh>

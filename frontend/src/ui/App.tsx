@@ -25,8 +25,13 @@ const dirToLabel = (deg: number) => {
   return vals[i];
 };
 
-// ETA in minutes (placeholder - would calculate from speed/distance)
-const etaMinutes = 30;
+function distanceMetres(a: [number, number], b: [number, number]) {
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad;
+  const dLon = (b[0] - a[0]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 
 export default function App() {
   const [started, setStarted] = useState(true);
@@ -37,6 +42,9 @@ export default function App() {
   const cityId = useGame((s) => s.cityId);
   const paused = useGame((s) => s.paused);
   const speed = useGame((s) => s.speed);
+  const heading = useGame((s) => s.heading);
+  const minimapRoads = useGame((s) => s.minimapRoads);
+  const playerPosition = useGame((s) => s.playerPosition);
   const routeStatus = useGame((s) => s.routeStatus);
   const routeError = useGame((s) => s.routeError);
   const routeDistance = useGame((s) => s.routeDistance);
@@ -51,6 +59,8 @@ export default function App() {
   const isKathmanduWorld = cityId === 'kathmandu';
   const immersiveRide = isKathmanduWorld && started;
   const onMapReady = useCallback(() => setMapReady(true), []);
+  const distanceToDestination = Math.round(distanceMetres(playerPosition, destination.coordinates));
+  const etaMinutes = Math.max(1, Math.round(distanceToDestination / 1000 / Math.max(speed, 22) * 60));
 
   useEffect(() => installInput(), []);
 
@@ -116,6 +126,9 @@ export default function App() {
         <button className="back-to-title" onClick={() => { setStarted(false); setPaused(false); }} aria-label="Back to ride setup">← <span>YATRA</span></button>
         <div className="location"><span className="live-dot" /> <span>{destination.name.toUpperCase()}</span><b>·</b><span>{city.name.toUpperCase()}</span></div>
         <div className="game-actions">
+          {immersiveRide && <select className="game-action landmark-select" aria-label="Choose Kathmandu landmark" value={destinationId} onChange={(e) => setDestination(e.target.value)}>
+            {cityDestinations.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}
+          </select>}
           {immersiveRide && <button className="game-action" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}>View</button>}
           <button className="icon-button pause-button" onClick={() => setPaused(!paused)} aria-label={paused ? 'Resume' : 'Pause'}>{immersiveRide ? paused ? 'Resume' : 'Pause' : paused ? '▶' : 'Ⅱ'}</button>
         </div>
@@ -134,10 +147,27 @@ export default function App() {
         <button className="camera-switch" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}><span>◎</span><span><small>CHASE CAMERA</small><b>{camera === 'follow' ? 'Wide view' : 'Street view'}</b></span></button>
       </div>}
       {immersiveRide && <>
-        <section className="world-help" aria-label="Driving controls"><span><b>W</b> to go, <b>Shift</b> for faster, <b>A</b> and <b>D</b> to steer. <b>S</b> slows. <b>Space</b> brakes hard.</span><span>Hold <b>S</b> to roll back</span></section>
-        <section className="world-location-card"><div className="world-minimap" aria-hidden="true"><span className="world-map-north">N</span><span className="world-map-player">▲</span><svg viewBox="0 0 220 220" role="presentation"><path d="M0 0h220v220H0z" className="map-fill"/><path d="M24 8 77 72 90 106 52 155 12 202 M81 0 102 50 132 77 151 115 209 147 M150 0 136 45 165 75 176 125 154 220 M4 96 68 93 100 115 145 109 217 93 M0 171 49 153 107 164 154 146 220 171 M68 8 84 49 62 82 M113 198 115 167 136 144" className="map-roads"/><path d="M27 38 58 31 68 50 53 65 35 61z M79 112 97 105 102 122 88 137 73 129z M169 29 193 32 198 54 177 62 163 48z M29 177 49 166 64 180 60 198 39 205z" className="map-buildings"/></svg></div><div><span className="world-eyebrow">WHERE TO?</span><h2>{destination.name}</h2><p>{destination.subtitle} · Kathmandu Valley</p></div></section>
-        <div className="world-speed" aria-live="polite"><strong>{speed}</strong><span><b>N</b>km/h</span></div>
-        <div className="world-attribution">© OpenStreetMap contributors · Maptoolkit · ODbL</div>
+        <section className="world-help" aria-label="Driving controls" style={{ top: '18px', bottom: 'auto', width: 'auto', padding: '9px 16px', fontSize: '11px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
+          <span><b>W</b> throttle · <b>S</b> slow/reverse · <b>A</b><b>D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>C</b> camera</span>
+        </section>
+        <section className="world-location-card">
+          <div className="world-minimap" aria-hidden="true">
+            <svg viewBox="-170 -170 340 340" role="presentation">
+              <path d="M-170 -170h340v340h-340z" className="map-fill" />
+              <g transform={`rotate(${-heading})`}>
+                <path d={minimapRoads} fill="none" stroke="#b8ab90" strokeWidth={3.2} strokeLinecap="round" />
+              </g>
+            </svg>
+            <span className="world-map-player" style={{ left: 'calc(50% - 8px)', top: 'calc(50% - 10px)', fontSize: '16px' }}>▲</span>
+            <span style={{ position: 'absolute', top: '5px', left: '50%', transform: 'translateX(-50%)', color: '#f1b86b', fontSize: '10px', fontWeight: 700 }}>▲</span>
+          </div>
+          <div>
+            <span className="world-eyebrow">KATHMANDU VALLEY · LIVE MAP</span>
+            <h2>{destination.name}</h2>
+            <p>{destination.subtitle} · {formatDistance(distanceToDestination)} away</p>
+          </div>
+        </section>
+        <div className="world-attribution">© OpenStreetMap contributors · ODbL</div>
       </>}
       <div className="mobile-controls" aria-label="Touch driving controls">
         <div className="steer-controls"><ControlButton label="Steer left" action="left">‹</ControlButton><ControlButton label="Steer right" action="right">›</ControlButton></div>
@@ -147,17 +177,26 @@ export default function App() {
       <div className="build-tag"><span /> KATHMANDU VALLEY MAP <b>·</b> {destination.name.toUpperCase()}</div>
     </>}
         {immersiveRide && <div className="hud-overlay">
-      <div className="compass-rose" style={{ position: 'fixed', left: '20px', top: '20px', zIndex: '3' }} aria-label="Direction">
-        <div className="label n">N</div><div className="label e">E</div><div className="label s">S</div><div className="label w">W</div>
-        <div style={{ transform: `rotate(${-speed * 5}deg)` }} className="rose"></div>
+      <div className="compass-rose" style={{ position: 'fixed', left: '22px', top: '22px', zIndex: 4, width: '112px', height: '112px', borderRadius: '50%', background: 'rgba(20,28,28,.78)', border: '2px solid rgba(226,182,130,.55)', boxShadow: '0 6px 24px rgba(0,0,0,.3)' }} aria-label="Compass heading">
+        <div style={{ position: 'absolute', inset: 0, transform: `rotate(${-heading}deg)`, transition: 'transform 0.15s linear' }}>
+          <div className="label n" style={{ top: '6px', left: '50%', right: 'auto', bottom: 'auto', transform: `translateX(-50%) rotate(${heading}deg)`, background: 'none', color: '#f0b56c', fontWeight: 800 }}>N</div>
+          <div className="label e" style={{ top: '50%', right: '8px', left: 'auto', bottom: 'auto', transform: `translateY(-50%) rotate(${heading}deg)`, background: 'none' }}>E</div>
+          <div className="label s" style={{ bottom: '6px', left: '50%', top: 'auto', right: 'auto', transform: `translateX(-50%) rotate(${heading}deg)`, background: 'none' }}>S</div>
+          <div className="label w" style={{ left: '8px', top: '50%', right: 'auto', bottom: 'auto', transform: `translateY(-50%) rotate(${heading}deg)`, background: 'none' }}>W</div>
+        </div>
+        <div style={{ position: 'absolute', left: '50%', top: '50%', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderBottom: '12px solid #f0b56c', transform: 'translate(-50%, -50%)' }} />
       </div>
-      <div className="speedometer-large" style={{ position: 'fixed', right: '20px', bottom: '20px', zIndex: '3' }}>
+      <div className="direction-badge" style={{ position: 'fixed', left: '22px', top: '142px', right: 'auto', zIndex: 4, background: 'rgba(20,28,28,.82)', padding: '5px 12px', fontSize: '11px', fontWeight: 700, letterSpacing: '.08em', color: '#f3e6cf' }}>
+        {dirToLabel(heading)} · {Math.round(heading)}°
+      </div>
+      <div className="eta-badge" style={{ position: 'fixed', left: '22px', top: '174px', bottom: 'auto', zIndex: 4, background: 'rgba(20,28,28,.82)', padding: '5px 12px', fontSize: '11px', color: '#d9e8dc' }}>
+        {formatDistance(distanceToDestination)} · ETA {etaMinutes} min
+      </div>
+      <div className="speedometer-large" style={{ position: 'fixed', right: '24px', bottom: '24px', zIndex: 4, width: '128px', height: '112px' }}>
         <div className="speed-value">{speed}</div>
         <div className="speed-small">KM/H</div>
-        <div className="arc"><i style={{ transform: `rotate(${-125 + Math.min(speed / 80, 1) * 250}deg)` }} /></div>
+        <div className="arc"><i style={{ transform: `rotate(${-125 + Math.min(speed / 120, 1) * 250}deg)` }} /></div>
       </div>
-      <div className="direction-badge" style={{ position: 'fixed', right: '80px', top: '20px', zIndex: '3' }}>{dirToLabel(speed > 0 ? speed * 5 : 0)}</div>
-      <div className="eta-badge">ETA {etaMinutes} min</div>
     </div>}
 </main>;
 }

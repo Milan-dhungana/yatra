@@ -1,134 +1,73 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useAnimations, useGLTF } from '@react-three/drei';
-import { MathUtils, type AnimationAction, type Group, type Mesh, type MeshStandardMaterial } from 'three';
-import { input } from './state';
-import { useGame } from './state';
+import { useGLTF } from '@react-three/drei';
+import { MathUtils, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import { input, useGame } from './state';
 import RiderModel from './RiderModel';
 
-export default function BikeModel({ includeRider = true, yOffset = -0.64 }: { includeRider?: boolean; yOffset?: number }) {
+export default function BikeModel({ includeRider = true, yOffset = 0 }: { includeRider?: boolean; yOffset?: number }) {
   const root = useRef<Group>(null);
   const rearLamp = useRef<Mesh>(null);
-  const wheelAction = useRef<AnimationAction | null>(null);
-  const suspension = useRef({ displacement: 0, velocity: 0 });
-  const bikeLean = useGame((state) => state.bikeLean);
-  const wheelie = useGame((state) => state.wheelie);
-  const stoppie = useGame((state) => state.stoppie);
-  const speed = useGame((state) => state.speed);
-  const suspensionDisplacement = useGame((state) => state.suspensionDisplacement);
-  const { scene, animations } = useGLTF('/assets/models/road-motorcycle.glb');
-  const { actions } = useAnimations(animations, root);
-  const bike = useMemo(() => scene.clone(true), [scene]);
+  const wheelAngle = useRef(0);
+  const { scene } = useGLTF('/assets/models/road-motorcycle.glb');
+  const bike = useMemo(() => {
+    const cloned = scene.clone(true);
+    const front = cloned.getObjectByName('wheel-front');
+    const rear = cloned.getObjectByName('wheel-rear');
+    if (front) front.rotation.order = 'YXZ';
+    if (rear) rear.rotation.order = 'YXZ';
+    return cloned;
+  }, [scene]);
 
-  useEffect(() => {
-    const available = Object.values(actions).filter((candidate): candidate is AnimationAction => candidate !== null);
-    const action = available.find((candidate) => candidate.getClip().name === 'wheel-roll') ?? available[0];
-    wheelAction.current = action ?? null;
-    action?.reset().play();
-    if (action) action.paused = true;
-    return () => { action?.stop(); wheelAction.current = null; };
-  }, [actions]);
+  const parts = useMemo(() => ({
+    front: bike.getObjectByName('wheel-front'),
+    rear: bike.getObjectByName('wheel-rear'),
+    handlebars: bike.getObjectByName('handlebars'),
+  }), [bike]);
 
   useFrame((_, delta) => {
-    const action = wheelAction.current;
-    if (action) {
-      action.timeScale = Math.max(0.08, speed / 14);
-      action.paused = speed < 0.25;
+    const dt = Math.min(delta, 0.05);
+    const state = useGame.getState();
+    const speedMs = state.speed / 3.6; // store speed is km/h
+
+    // Wheel rotation around axle (X axis), speed-dependent
+    wheelAngle.current = (wheelAngle.current + (speedMs / 0.31) * dt) % (Math.PI * 2);
+
+    const steer = input.turn * 0.32;
+    if (parts.front) {
+      parts.front.rotation.y = steer;
+      parts.front.rotation.x = wheelAngle.current;
+      parts.front.position.y = MathUtils.damp(parts.front.position.y, 0.31 + state.suspensionDisplacement * 0.45, 12, dt);
     }
-    const front = bike.getObjectByName('wheel-front');
-    const handlebars = bike.getObjectByName('handlebars');
-    if (front) front.rotation.y = input.turn * 0.34;
-    if (handlebars) handlebars.rotation.y = input.turn * 0.3;
-    
-    // Suspension update from physics state in BasantapurWorld
-    if (front) {
-      front.position.y = 0.31 + (suspensionDisplacement ?? suspension.current.displacement);
+    if (parts.rear) {
+      parts.rear.rotation.x = wheelAngle.current;
+      parts.rear.position.y = MathUtils.damp(parts.rear.position.y, 0.31 + state.suspensionDisplacement * 0.25, 12, dt);
     }
-    const rear = bike.getObjectByName('wheel-rear');
-    if (rear) {
-      rear.position.y = 0.31 + ((suspensionDisplacement ?? suspension.current.displacement) * 0.5);
+    if (parts.handlebars) {
+      parts.handlebars.rotation.y = steer * 0.85;
     }
-    
-    // Brake light intensity
-    if (rearLamp.current) (rearLamp.current.material as MeshStandardMaterial).emissiveIntensity = input.brake ? 1.8 : 0.25;
-    
-    // Bike lean from physics
-    if (root.current) root.current.rotation.z = MathUtils.damp(root.current.rotation.z, bikeLean * 0.24, 8, delta);
-    
-    // Wheel rotation based on speed (radius 0.32m)
-    if (front) {
-      front.rotation.z = (front.rotation.z + 10 * speed * delta) % (Math.PI * 2);
+
+    if (rearLamp.current) {
+      const braking = input.brake || input.forward < 0;
+      (rearLamp.current.material as MeshStandardMaterial).emissiveIntensity = braking ? 2.2 : 0.25;
     }
-    if (rear) {
-      rear.rotation.z = (rear.rotation.z + 10 * speed * delta) % (Math.PI * 2);
-    }
-    
-    // Wheelie/stunt animation
-    // Wheelie: rotate bike backwards (nose up)
+
     if (root.current) {
-      root.current.rotation.x = MathUtils.damp(root.current.rotation.x, -wheelie * 0.15, 6, delta);
-      // Stoppie: lift front end (nose up from braking)
-      root.current.rotation.z = MathUtils.damp(root.current.rotation.z, stoppie * 0.1, 6, delta);
+      // bikeLean > 0 = leaning left -> negative roll around local +Z (forward)
+      const targetLeanZ = -state.bikeLean * 0.55;
+      // Wheelie lifts front (+Z) via negative pitch around X; stoppie pitches nose down
+      const targetPitchX = -state.wheelie * 0.42 + state.stoppie * 0.32;
+      root.current.rotation.z = MathUtils.damp(root.current.rotation.z, targetLeanZ, 8, dt);
+      root.current.rotation.x = MathUtils.damp(root.current.rotation.x, targetPitchX, 7, dt);
     }
   });
 
-  // Create mirror group for given side
-  const createMirror = (side: number) => (
-    <group position={[side * -0.25, 0.8, side * 0.75]} rotation={[0, 0, side * 0.2]}>
-      <boxGeometry args={[0.03, 0.04, 0.08]} />
-      <meshStandardMaterial color="#555555" />
-    </group>
-  );
-
-  // Exhaust mesh
-  const exhaust = (
-    <group position={[0.15, 0.4, -0.9]} rotation={[0, 0, -0.3]}>
-      <cylinderGeometry args={[0.1, 0.15, 0.4, 8]} />
-      <meshStandardMaterial color="#3a3a3a" metalness={0.7} roughness={0.4} />
-    </group>
-  );
-
   return (
-    <group ref={root} position={[0, yOffset, 0]} rotation={[-wheelie * 0.2, 0, 0]}>
+    <group ref={root} position={[0, yOffset, 0]}>
       <primitive object={bike} />
-      
-      // Detailed wheel components with tyres
-      {[-1, 1].map((side) => (
-        <group key={side} position={[side * 0.32, 0.58, -0.48]} rotation={[0.2, 0, side * 0.32]}>
-          {/* Tyre */}
-          <mesh position={[side * 0.07, 0.16, 0]} rotation={[0, 0, side * -0.36]}>
-            <torusGeometry args={[0.025, 0.08, 16, 24]} />
-            <meshStandardMaterial color="#555555" metalness={0.9} roughness={0.3} />
-          </mesh>
-          {/* Wheel rim */}
-          <mesh position={[side * 0.14, 0.32, 0]} rotation={[0.2, 0, side * 0.12]}>
-            <torusGeometry args={[0.11, 0.04, 16, 24]} />
-            <meshStandardMaterial color="#3a3a3a" metalness={0.8} roughness={0.3} />
-          </mesh>
-          {/* Wheel central hub */}
-          <mesh position={[side * 0.14, 0.32, 0.075]} rotation={[0.2, 0, side * 0.12]}>
-            <circleGeometry args={[0.071, 12]} />
-            <meshStandardMaterial color="#829598" metalness={0.72} roughness={0.2} />
-          </mesh>
-          {/* Mirror mount base */}
-          <boxGeometry args={[0.03, 0.04, 0.08]} />
-          <meshStandardMaterial color="#555555" />
-          {/* Mirror glass */}
-          {createMirror(side)}
-        </group>
-      ))}
-      
-      <mesh position={[0.31, 0.58, -0.48]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.075, 0.09, 0.68, 10]} />
-        <meshStandardMaterial color="#8e9694" metalness={0.78} roughness={0.32} />
-      </mesh>
-      
-      // Exhaust detail
-      {exhaust}
-      
       {includeRider && <RiderModel />}
-      <mesh ref={rearLamp} position={[0, 1.03, -1.02]}>
-        <boxGeometry args={[0.18, 0.1, 0.06]} />
+      <mesh ref={rearLamp} position={[0, 0.795, -1.04]}>
+        <boxGeometry args={[0.16, 0.08, 0.05]} />
         <meshStandardMaterial color="#e03128" emissive="#f20c08" emissiveIntensity={0.25} />
       </mesh>
     </group>

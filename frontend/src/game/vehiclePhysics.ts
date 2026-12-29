@@ -1,397 +1,251 @@
 import * as THREE from 'three';
 
 // ==========================================
-// Motorcycle Physics Constants
+// Motorcycle Physics Constants (SI units)
 // ==========================================
 
-// Engine & power characteristics
-const PEAK_RPM = 8000;      // redline RPM
-const PEAK_TORQUE_RPM = 6000; // RPM where max torque occurs
-const ENGINE_MAX_POWER = 18.0; // max power in arbitrary units
+const WHEEL_RADIUS = 0.31; // metres
 
-// Drivetrain characteristics
-const FINAL_DRIVE_RATIO = 2.8; // gear ratio (final drive)
-const WHEEL_RADIUS = 0.32; // wheel radius in meters
+// Speed limits (m/s). 1 m/s = 3.6 km/h
+const MAX_SPEED = 30; // ~108 km/h
+const MAX_SPEED_BOOST = 40; // ~144 km/h
+const MAX_REVERSE_SPEED = 4; // ~14.4 km/h
 
-// Suspension characteristics
-const SUSPENSION_STIFFNESS = 28.0; // suspension spring constant (N/m)
-const SUSPENSION_DAMPING = 4.0;     // suspension damping constant (N·s/m)
-const SUSPENSION_MAX_COMPRESS = 0.12; // max suspension compression (m)
-const SUSPENSION_MAX_EXTEND = 0.08;  // max suspension extension (m)
+// Longitudinal dynamics
+const ACCEL_FROM_REST = 6.8; // m/s^2 initial pull-away acceleration
+const BOOST_ACCEL_MULTIPLIER = 1.45;
+const BRAKE_DECEL = 11.0; // m/s^2 hard brake (Space)
+const SLOW_DECEL = 4.5; // m/s^2 when pressing S while moving forward
+const REVERSE_ACCEL = 3.4; // m/s^2 when pressing S from standstill
 
-// Tyre grip characteristics
-const GRIP_MULTIPLIER = 1.0; // tyre grip factor (1.0 = full dry grip)
-const GRIP_DECREASE_SPEED = 40.0; // speed at which grip starts decreasing (m/s)
-const MAX_ABS_TURN_RATE = 3.0; // maximum absolute turn rate (rad/s)
+// Suspension
+const SUSPENSION_STIFFNESS = 42.0;
+const SUSPENSION_DAMPING = 7.5;
+const SUSPENSION_MAX_COMPRESS = 0.08;
+const SUSPENSION_MAX_EXTEND = 0.06;
 
-// Braking characteristics
-const FRONT_BRAKE_FORCE = 0.7; // 70% of braking force to front wheel
-const REAR_BRAKE_FORCE = 0.3;  // 30% of braking force to rear wheel
-const MAX_DECEL = 14.0; // maximum possible deceleration (m/s²)
-const ENGINE_BRAKE_FACTOR = 0.4; // engine braking contribution
+// Turning
+const LOW_SPEED_TURN_RATE = 2.2; // rad/s cap at low speed
+const LOW_SPEED_TURN_GAIN = 0.55; // rad/s per (m/s)
+const UNDERSTEER_KNEE_SPEED = 14.0; // m/s where high-speed understeer softens steering
+const MAX_ABS_TURN_RATE = 2.4; // rad/s
 
-// Wheelie & stunt characteristics
-const WHEELIE_THROTTLE_THRESHOLD = 0.3; // throttle needed to initiate wheelie
-const WHEELIE_SPEED_LIMIT = 25.0; // max speed for wheelie capability (m/s)
-const WHEELIE_RECOVERY_RATE = 0.1; // how fast wheelie settles down
-const STOPPY_BRAKE_THRESHOLD = 0.5; // brake needed for stoppie initiation
+// Stunts
+const WHEELIE_MIN_SPEED = 1.5;
+const WHEELIE_MAX_SPEED = 26.0;
+const STOPPY_MIN_SPEED = 6.0;
+const STOPPY_MAX_SPEED = 26.0;
 
-// Turning characteristics
-const LOW_SPEED_TURN_FACTOR = 0.3; // increased from 0.15 for more responsive low-speed turning
-const HIGH_SPEED_STEER_DECAY = 20.0; // speed at understeer begins to take effect
-const MAX_TURN_RATE = 2.5; // increased from 3.0 for more stable high-speed feel
-
-// Physics integration
-const TIME_STEP = 1 / 60; // fixed timestep for physics (60 FPS)
-
-// ==========================================
-// Motorcycle State Interface
-// ==========================================
+export const msToKmh = (ms: number) => ms * 3.6;
 
 /**
  * State interface for motorcycle physics.
- * All quantities are in SI units unless noted.
+ * Speed is in metres per second (m/s), throttle in [-1, 1].
  */
 export interface MotorcycleState {
-  /** Current forward speed in meters per second (m/s) */
+  /** Current forward speed in metres per second (m/s) */
   speed: number;
-  /** Throttle input: -1 (full brake/backwards) to 1 (full throttle) */
+  /** Throttle input: -1 (reverse / slow) to 1 (full throttle) */
   forward: number;
-  /** Braking state: true when brake is applied */
+  /** Hard braking state (Space bar) */
   brake: boolean;
-  /** Boost state: true when boost/over throttle is active */
+  /** Boost state (Shift) */
   boost: boolean;
-  /** Steering input: -1 (left) to 1 (right) */
+  /** Steering input: +1 = left (A), -1 = right (D) */
   turn: number;
-  /** Wheelie state: 0 = no wheelie, positive = bike on rear wheel */
+  /** Current smoothed wheelie amount [0..1] */
   wheelie: number;
-  /** Stoppie state: 0 = normal, positive = front wheel lifted */
+  /** Current smoothed stoppie amount [0..1] */
   stoppie: number;
   /** Brake dive displacement (suspension compression from braking) */
   brakeDive: number;
+  /** Optional explicit wheelie button state (F) */
+  wheelieButton?: boolean;
 }
 
-/** Convert meters per second to kilometers per hour */
-const msToKmh = (ms: number) => ms * 3.6;
-
-/**
- * Calculate the current engine RPM based on speed and gear.
- * @param speed m/s
- * @returns RPM value
- */
 function calculateRPM(speed: number): number {
-  // Simple model: RPM increases with speed, peaking at redline
-  // At very low speeds, engine idle
-  const baseRPM = speed * 100; // rough conversion
-  const clamped = THREE.MathUtils.clamp(baseRPM, 1000, PEAK_RPM);
-  return clamped;
+  // Simple 5-speed gearbox model for display/feel (always >= idle, finite at 0)
+  const absSpeed = Math.abs(speed);
+  const gear = absSpeed < 5 ? 1 : absSpeed < 11 ? 2 : absSpeed < 18 ? 3 : absSpeed < 26 ? 4 : 5;
+  const gearLow = gear === 1 ? 0 : gear === 2 ? 5 : gear === 3 ? 11 : gear === 4 ? 18 : 26;
+  const gearSpan = gear === 1 ? 5 : gear === 2 ? 6 : gear === 3 ? 7 : gear === 4 ? 8 : 14;
+  const within = THREE.MathUtils.clamp((absSpeed - gearLow) / gearSpan, 0, 1);
+  return 1400 + within * 6600;
 }
 
 /**
- * Calculate engine torque at current RPM.
- * Follows a simple power curve: torque peaks at PEAK_TORQUE_RPM,
- * then drops off towards redline.
- */
-function calculateEngineTorque(rpm: number): number {
-  let torque: number;
-
-  if (rpm <= PEAK_TORQUE_RPM) {
-    // Torque increases linearly from idle to peak
-    const ratio = rpm / PEAK_TORQUE_RPM;
-    torque = ENGINE_MAX_POWER * ratio;
-  } else if (rpm <= PEAK_RPM) {
-    // Torque decreases after peak (simplified power curve)
-    const ratio = (PEAK_RPM - rpm) / (PEAK_RPM - PEAK_TORQUE_RPM);
-    torque = ENGINE_MAX_POWER * 0.7 * ratio; // 70% of peak torque at redline
-  } else {
-    // Past redline - torque drops sharply
-    torque = ENGINE_MAX_POWER * 0.3;
-  }
-
-  return Math.max(0, torque);
-}
-
-/**
- * Calculate grip factor based on speed.
- * Grip decreases at very high speeds (aerodynamic effects).
- */
-function calculateGripFactor(speed: number): number {
-  // Grip is full at low speeds, decreases above threshold
-  const gripThreshold = GRIP_DECREASE_SPEED;
-  if (speed <= gripThreshold) return GRIP_MULTIPLIER;
-
-  // Gradual decrease above threshold
-  const excess = speed - gripThreshold;
-  const decreaseRatio = Math.min(excess / gripThreshold, 1.0);
-  const gripFactor = GRIP_MULTIPLIER * (1.0 - 0.3 * decreaseRatio); // 30% grip loss max
-  return Math.max(0.5, gripFactor); // minimum 50% grip
-}
-
-/**
- * Calculate acceleration based on throttle, braking, and current speed.
- * Returns acceleration in m/s².
+ * Longitudinal acceleration in m/s^2.
+ * Guaranteed finite and non-zero at standstill when throttle is applied.
  */
 function calculateAcceleration(state: MotorcycleState): number {
   const { speed, forward, brake, boost } = state;
-  const grip = calculateGripFactor(speed);
+  const absSpeed = Math.abs(speed);
 
-  // === BRAKING PHASE ===
+  // Hard brake (Space): strong deceleration in whichever direction we travel
   if (brake) {
-    // Determine braking force distribution
-    const frontForce = FRONT_BRAKE_FORCE * grip;
-    const rearForce = REAR_BRAKE_FORCE * grip;
-
-    // Calculate total deceleration
-    const frontDecel = frontForce * MAX_DECEL * TIME_STEP;
-    const rearDecel = rearForce * MAX_DECEL * TIME_STEP;
-
-    // Total deceleration
-    const totalDecel = frontDecel + rearDecel;
-
-    // Add engine braking when off throttle too
-    const engineBrake = ENGINE_BRAKE_FACTOR * MAX_DECEL * TIME_STEP;
-    const totalDecelWithEngine = totalDecel + engineBrake;
-
-    return -totalDecelWithEngine;
+    if (speed > 0.05) return -BRAKE_DECEL;
+    if (speed < -0.05) return BRAKE_DECEL;
+    return 0;
   }
 
-  // === THROTTLE PHASE ===
+  // Throttle forward (W / Up)
   if (forward > 0) {
-    // Calculate engine RPM and torque
-    const rpm = calculateRPM(speed);
-    const torque = calculateEngineTorque(rpm);
-
-    // Apply boost multiplier if active
-    const boostMultiplier = boost ? 1.5 : 1.0;
-
-    // Torque at the wheel = engine torque * gear ratio * grip
-    const torqueAtWheel = torque * FINAL_DRIVE_RATIO * grip * boostMultiplier;
-
-    // Force at the wheel (F = T / r)
-    const forceAtWheel = torqueAtWheel / WHEEL_RADIUS;
-
-    // Calculate acceleration (F = m*a, we assume mass = 1 for simplicity)
-    // But we need to account for motorcycle dynamics
-    // Reduced damping constant for snappier initial acceleration
-    const acceleration = forceAtWheel / (1 + 0.15 / speed); // mass factor + damping
-
-    // Limit acceleration based on speed - decreases as speed increases
-    const speedLimit = Math.max(0, 12 - speed * 0.3); // max accel decreases with speed
-    const limitedAccel = Math.min(acceleration, speedLimit);
-
-    return limitedAccel;
+    if (speed < -0.1) {
+      // Moving backwards: throttle brakes the reverse motion first
+      return ACCEL_FROM_REST * forward * 1.4;
+    }
+    const topSpeed = boost ? MAX_SPEED_BOOST : MAX_SPEED;
+    const accelBase = ACCEL_FROM_REST * forward * (boost ? BOOST_ACCEL_MULTIPLIER : 1);
+    const ratio = THREE.MathUtils.clamp(speed / topSpeed, 0, 1);
+    // Smooth torque curve: strong pull from 0, tapering to 0 at top speed
+    return accelBase * Math.max(0, 1 - Math.pow(ratio, 1.5));
   }
 
-  // === COASTING / ENGINE BRAKE ===
-  if (forward === 0 && speed > 0) {
-    // Rolling resistance + drag (simplified)
-    const dragForce = 0.25 * speed * speed;
-    const rrForce = 0.1;
-
-    // Total resisting force
-    const totalResistance = dragForce + rrForce;
-
-    // Acceleration (negative = deceleration)
-    const totalDecel = totalResistance;
-
-    return -totalDecel;
+  // S / Down: slows the bike down, and rolls backwards once stopped
+  if (forward < 0) {
+    if (speed > 0.25) {
+      return SLOW_DECEL * forward; // negative -> decelerates forward motion
+    }
+    // Reverse acceleration tapering to MAX_REVERSE_SPEED
+    const reverseRatio = THREE.MathUtils.clamp(absSpeed / MAX_REVERSE_SPEED, 0, 1);
+    return REVERSE_ACCEL * forward * Math.max(0, 1 - reverseRatio);
   }
 
-  // === STATIONARY ===
+  // Coasting: rolling resistance + aerodynamic drag
+  if (absSpeed > 0.01) {
+    const dragDecel = 0.85 + 0.016 * absSpeed * absSpeed;
+    return speed > 0 ? -dragDecel : dragDecel;
+  }
+
   return 0;
 }
 
 /**
- * Calculate yaw rate (turn rate in rad/s) based on speed and steering.
- * Includes understeer effect at high speeds.
+ * Integrate speed over dt, preventing overshoot through zero while braking/coasting.
  */
-function calculateYawRate(speed: number, steering: number): number {
-  if (Math.abs(speed) < 0.3) return 0; // virtually stationary
-
-  // Base turn rate: faster turning at low speeds
-  // Increased low-speed turn factor for more responsive handling
-  const turnFactor = Math.abs(steering);
-  const baseTurnRate = turnFactor * Math.min(Math.abs(speed) * LOW_SPEED_TURN_FACTOR, MAX_TURN_RATE);
-
-  // Understeer effect: at high speeds, the motorcycle cannot turn as sharply
-  const understeerKnee = HIGH_SPEED_STEER_DECAY;
-  const understeerFactor = Math.max(0, 1 - Math.pow(speed / understeerKnee, 2));
-
-  // Apply understeer
-  const effectiveTurnRate = baseTurnRate * understeerFactor;
-
-  // Clip to maximum turn rate
-  const signedRate = steering < 0 ? -effectiveTurnRate : effectiveTurnRate;
-  return THREE.MathUtils.clamp(signedRate, -MAX_ABS_TURN_RATE, MAX_ABS_TURN_RATE);
+export function integrateSpeed(speed: number, acceleration: number, dt: number): number {
+  const next = speed + acceleration * dt;
+  // If acceleration opposes current motion, do not let it flip sign in one step
+  if (speed !== 0 && Math.sign(acceleration) !== 0 && Math.sign(acceleration) !== Math.sign(speed)) {
+    if (Math.sign(next) !== Math.sign(speed)) return 0;
+  }
+  if (Math.abs(next) < 0.02 && acceleration === 0) return 0;
+  return THREE.MathUtils.clamp(next, -MAX_REVERSE_SPEED, MAX_SPEED_BOOST + 2);
 }
 
 /**
- * Calculate lean angle based on speed and yaw rate.
- * Uses the physics formula: lean = atan2(v * ω, g)
- * Where v = speed, ω = yaw rate, g = gravity (9.81 m/s²)
+ * Yaw rate in rad/s. Positive yawRate = turning left (matches steering = +1 for A/left).
+ */
+function calculateYawRate(speed: number, steering: number): number {
+  const absSpeed = Math.abs(speed);
+  if (Math.abs(steering) < 0.01) return 0;
+  // Low-speed pivot so a stopped motorcycle can always turn away from walls/obstacles
+  if (absSpeed < 0.5) {
+    return Math.sign(steering) * (0.9 + absSpeed * 0.6);
+  }
+
+  const baseTurnRate = Math.min(absSpeed * LOW_SPEED_TURN_GAIN, LOW_SPEED_TURN_RATE);
+  const understeerFactor = 1 / (1 + Math.pow(absSpeed / UNDERSTEER_KNEE_SPEED, 2));
+  const magnitude = Math.min(baseTurnRate * understeerFactor, MAX_ABS_TURN_RATE);
+
+  // Steering left (+1) turns left when moving forward; reverses steering sense in reverse
+  const direction = Math.sign(steering) * (speed < 0 ? -1 : 1);
+  return direction * magnitude;
+}
+
+/**
+ * Lean angle (positive = leaning left, matching positive yawRate).
  */
 function calculateLean(speed: number, yawRate: number): number {
   if (Math.abs(speed) < 0.3 && Math.abs(yawRate) < 0.02) return 0;
-
-  // Physics-based: lean angle = atan2(speed * yawRate, gravity)
-  const leanAngle = THREE.MathUtils.clamp(
-    Math.atan2(Math.abs(speed) * Math.abs(yawRate), 9.81),
-    -1.0,
-    1.0
-  );
-
-  // Counter-steering feel: lean opposite initial direction
-  return leanAngle * Math.sign(yawRate);
+  return THREE.MathUtils.clamp(Math.atan2(Math.abs(speed) * yawRate, 9.81), -0.95, 0.95);
 }
 
-/**
- * Update wheelie/stunt state based on throttle, speed, and current state.
- * Returns [wheelieAngle, stoppieAngle] where:
- * - wheelieAngle: 0 = no wheelie, positive = bike on rear wheel
- * - stoppieAngle: 0 = normal, positive = front wheel lifted (braking)
- */
-function calculateWheelieState(
+function updateStunts(
+  dt: number,
   speed: number,
   forward: number,
-  brake: number,  // brake input [0, 1], positive when braking
+  brake: boolean,
+  wheelieButton: boolean,
   currentWheelie: number,
-  currentStoppie: number
+  currentStoppie: number,
 ): [number, number] {
-  // ---------- WHEELIE (throttle-induced) ----------
-  const isAccelerating = forward > WHEELIE_THROTTLE_THRESHOLD;
-
-  let newWheelie = currentWheelie; // default: stay as-is
-
-  if (isAccelerating && speed < WHEELIE_SPEED_LIMIT) {
-    // Strong throttle = weight transfer to rear = potential wheelie
-    const wheeliePotential = (WHEELIE_THROTTLE_THRESHOLD - forward) * 2.0;
-    const speedFactor = 1 - Math.min(speed / WHEELIE_SPEED_LIMIT, 1.0);
-    const targetWheelie = wheeliePotential * speedFactor;
-
-    // Smoothly transition toward target
-    const delta = (targetWheelie - currentWheelie) * WHEELIE_RECOVERY_RATE;
-    newWheelie = currentWheelie + delta;
-  } else {
-    // No throttle input or too fast - natural recovery to upright
-    const speedRecovery = speed / WHEELIE_SPEED_LIMIT;
-    const targetWheelie = 0;
-    const delta = (targetWheelie - currentWheelie) * WHEELIE_RECOVERY_RATE * (1 + speedRecovery);
-    newWheelie = currentWheelie + delta;
+  const absSpeed = Math.abs(speed);
+  let targetWheelie = 0;
+  if (wheelieButton && forward > 0.2 && absSpeed > WHEELIE_MIN_SPEED && absSpeed < WHEELIE_MAX_SPEED) {
+    targetWheelie = 0.85;
+  } else if (forward > 0.85 && absSpeed > 0.5 && absSpeed < 7) {
+    // Slight natural front-end lift on hard launch
+    targetWheelie = 0.14;
   }
+  const wheelieRate = targetWheelie > currentWheelie ? 4.5 : 3.2;
+  const newWheelie = currentWheelie + (targetWheelie - currentWheelie) * Math.min(1, wheelieRate * dt);
 
-  // ---------- STOPPY (brake-induced front-lift) ----------
-  let newStoppie = currentStoppie;
-
-  // Braking transfers weight forward, lifting the rear wheel
-  // Strong brake application at moderate speeds can lift the rear wheel
-  if (brake > STOPPY_BRAKE_THRESHOLD && speed > 3 && speed < 25) {
-    // Brake-induced weight transfer to front
-    const brakeForce = (brake - STOPPY_BRAKE_THRESHOLD) / (1 - STOPPY_BRAKE_THRESHOLD);
-    const weightTransfer = brakeForce * Math.max(0, 1 - speed / 30.0); // more transfer at lower speed
-    const targetStoppie = weightTransfer * 0.8; // max ~0.8 rad (~45° front lift)
-
-    const delta = (targetStoppie - currentStoppie) * 0.15; // slower recovery than wheelie
-    newStoppie = currentStoppie + delta;
-  } else {
-    // No brake or too slow/fast - recover
-    const targetStoppie = 0;
-    const recoveryFactor = brake > 0 ? 0.2 : 0.05; // faster recovery when braking, slower when coasting
-    const delta = (targetStoppie - currentStoppie) * recoveryFactor;
-    newStoppie = currentStoppie + delta;
+  let targetStoppie = 0;
+  if (brake && absSpeed > STOPPY_MIN_SPEED && absSpeed < STOPPY_MAX_SPEED) {
+    const speedFactor = THREE.MathUtils.clamp((absSpeed - STOPPY_MIN_SPEED) / (STOPPY_MAX_SPEED - STOPPY_MIN_SPEED), 0, 1);
+    targetStoppie = 0.25 + speedFactor * 0.35;
   }
+  const stoppieRate = targetStoppie > currentStoppie ? 6.0 : 4.0;
+  const newStoppie = currentStoppie + (targetStoppie - currentStoppie) * Math.min(1, stoppieRate * dt);
 
   return [newWheelie, newStoppie];
 }
 
-/**
- * Update suspension state with brake dive, rebound, and rider weight shifts.
- * Uses let declarations since displacement and velocity are updated.
- */
 function updateSuspension(
+  dt: number,
   brake: boolean,
-  current: { displacement: number; velocity: number }
+  current: { displacement: number; velocity: number },
 ): { displacement: number; velocity: number } {
-  // Use let declarations since we need to reassign
   let { displacement, velocity } = current;
-
-  // Brake dive calculation
-  let brakeDive = 0;
-
-  if (brake) {
-    const diveFactor = Math.min(FRONT_BRAKE_FORCE * 0.8, 1.0);
-    brakeDive = -diveFactor * 0.08;
-  }
-
-  // Spring force: F_spring = -k * x (restoring force toward 0)
+  // Negative displacement = compression (fork dive)
+  const brakeDiveForce = brake ? -1.4 : 0;
   const springForce = -SUSPENSION_STIFFNESS * displacement;
-
-  // Damping force: F_damp = -c * v (opposing velocity)
   const dampingForce = -SUSPENSION_DAMPING * velocity;
+  const accel = springForce + dampingForce + brakeDiveForce;
 
-  // Total external forces
-  const externalForce = brakeDive;
-
-  // Integration
-  const accel = springForce + dampingForce + externalForce;
-
-  velocity += accel * TIME_STEP;
-  displacement += velocity * TIME_STEP;
-
-  // Clamp travel
-  const maxCompress = -SUSPENSION_MAX_COMPRESS;
-  const maxExtend = SUSPENSION_MAX_EXTEND;
-
-  if (brake) {
-    displacement = THREE.MathUtils.clamp(displacement, maxCompress * 1.2, maxExtend);
-  } else {
-    displacement = THREE.MathUtils.clamp(displacement, maxCompress, maxExtend);
+  // Sub-step for stability with variable frame times
+  const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+  const h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    velocity += accel * h;
+    displacement += velocity * h;
+    displacement = THREE.MathUtils.clamp(displacement, -SUSPENSION_MAX_COMPRESS, SUSPENSION_MAX_EXTEND);
   }
-
   return { displacement, velocity };
 }
 
 /**
- * Main physics update step for motorcycle dynamics.
- * 
- * @param state - Current motorcycle state (will be modified)
- * @param dt - Time step in seconds
- * @param suspension - Suspension state { displacement, velocity } (modified in place)
- * @returns Updated physics state
+ * Main motorcycle physics update.
+ * `state` is updated in place for wheelie/stoppie/brakeDive and returns computed forces/motion.
  */
 export function updateMotorcyclePhysics(
   state: MotorcycleState,
-  suspension: { displacement: number; velocity: number }
+  suspension: { displacement: number; velocity: number },
+  dt = 1 / 60,
 ) {
-  // 1. Calculate acceleration
+  const safeDt = THREE.MathUtils.clamp(dt, 0.0001, 0.05);
   const acceleration = calculateAcceleration(state);
-
-  // 2. Calculate yaw rate
   const yawRate = calculateYawRate(state.speed, state.turn);
-
-  // 3. Calculate lean angle
   const leanAngle = calculateLean(state.speed, yawRate);
 
-  // 4. Update wheelie/stunt state (wheelie + stoppie)
-  const [newWheelie, newStoppie] = calculateWheelieState(
+  const [newWheelie, newStoppie] = updateStunts(
+    safeDt,
     state.speed,
     state.forward,
-    state.brake ? 1 : 0,  // brake input 0-1
-    state.wheelie,
-    state.stoppie || 0
+    state.brake,
+    Boolean(state.wheelieButton),
+    state.wheelie || 0,
+    state.stoppie || 0,
   );
   state.wheelie = newWheelie;
   state.stoppie = newStoppie;
 
-  // 5. Update suspension
-  const updatedSuspension = updateSuspension(
-    state.brake,
-    suspension
-  );
-
-  // Store brake dive
+  const updatedSuspension = updateSuspension(safeDt, state.brake, suspension);
+  suspension.displacement = updatedSuspension.displacement;
+  suspension.velocity = updatedSuspension.velocity;
   state.brakeDive = updatedSuspension.displacement;
 
-  // Return comprehensive physics state
   return {
     acceleration,
     yawRate,
@@ -399,20 +253,16 @@ export function updateMotorcyclePhysics(
     wheelie: state.wheelie,
     stoppie: state.stoppie,
     brakeDive: state.brakeDive,
+    rpm: calculateRPM(state.speed),
+    wheelAngularSpeed: state.speed / WHEEL_RADIUS,
     suspension: { ...updatedSuspension },
   };
 }
 
-/**
- * Get current speed in km/h from the motorcycle state.
- */
 export function getSpeedKmh(state: MotorcycleState): number {
   return msToKmh(state.speed);
 }
 
-/**
- * Initialize a new motorcycle state with default values.
- */
 export function createInitialState(): MotorcycleState {
   return {
     speed: 0,
@@ -423,20 +273,19 @@ export function createInitialState(): MotorcycleState {
     wheelie: 0,
     stoppie: 0,
     brakeDive: 0,
+    wheelieButton: false,
   };
 }
 
 /**
- * Old-stepMotorcycleSpeed for backward compatibility.
- * Takes: speed, throttle(0-1), braking(boolean), boost(boolean), dt(seconds)
- * Returns: acceleration change in speed units per frame
+ * Integrate motorcycle speed (in m/s) and return the NEW speed (not the delta).
  */
 export function stepMotorcycleSpeed(
   speed: number,
   throttle: number,
   braking: boolean,
   boost: boolean,
-  dt: number
+  dt: number,
 ): number {
   const state: MotorcycleState = {
     speed,
@@ -448,12 +297,9 @@ export function stepMotorcycleSpeed(
     stoppie: 0,
     brakeDive: 0,
   };
-  const result = updateMotorcyclePhysics(state, { displacement: 0, velocity: 0 });
-  return result.acceleration * dt;
+  const result = updateMotorcyclePhysics(state, { displacement: 0, velocity: 0 }, dt);
+  return integrateSpeed(speed, result.acceleration, dt);
 }
 
-/**
- * Backward compatibility exports - original function signatures
- */
 export const motorcycleLean = calculateLean;
 export const motorcycleYawRate = calculateYawRate;

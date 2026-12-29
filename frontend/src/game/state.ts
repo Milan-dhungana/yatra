@@ -16,6 +16,8 @@ type GameState = {
   routeError: string;
   paused: boolean;
   speed: number;
+  heading: number;
+  minimapRoads: string;
   bikeLean: number;
   wheelie: number;
   stoppie: number;
@@ -31,6 +33,8 @@ type GameState = {
   setRouteStatus: (routeStatus: GameState['routeStatus'], routeError?: string) => void;
   setPaused: (paused: boolean) => void;
   setSpeed: (speed: number) => void;
+  setHeading: (heading: number) => void;
+  setMinimapRoads: (minimapRoads: string) => void;
   setSuspensionDisplacement: (displacement: number) => void;
 };
 
@@ -47,6 +51,8 @@ export const useGame = create<GameState>((set) => ({
   routeError: '',
   paused: false,
   speed: 0,
+  heading: 0,
+  minimapRoads: '',
   bikeLean: 0,
   wheelie: 0,
   stoppie: 0,
@@ -76,7 +82,9 @@ export const useGame = create<GameState>((set) => ({
   setBikeMotion: (bikeLean, wheelie, stoppie) => set((state) => state.bikeLean === bikeLean && state.wheelie === wheelie && state.stoppie === stoppie ? state : { bikeLean, wheelie, stoppie }),
   setRouteStatus: (routeStatus, routeError = '') => set({ routeStatus, routeError }),
   setPaused: (paused) => set({ paused }),
-  setSpeed: (speed) => set({ speed }),
+  setSpeed: (speed) => set((state) => (state.speed === speed ? state : { speed })),
+  setHeading: (heading) => set((state) => (state.heading === heading ? state : { heading })),
+  setMinimapRoads: (minimapRoads) => set((state) => (state.minimapRoads === minimapRoads ? state : { minimapRoads })),
   setSuspensionDisplacement: (displacement: number) => set({ suspensionDisplacement: displacement })
 }));
 
