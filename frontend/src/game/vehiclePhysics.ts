@@ -37,6 +37,8 @@ const STOPPY_MIN_SPEED = 6.0;
 const STOPPY_MAX_SPEED = 26.0;
 
 export const msToKmh = (ms: number) => ms * 3.6;
+/** Engine RPM for the speed-based gearbox model (used by engine audio). */
+export const getEngineRpm = (speedMs: number) => calculateRPM(speedMs);
 
 /**
  * State interface for motorcycle physics.

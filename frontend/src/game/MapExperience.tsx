@@ -22,9 +22,9 @@ const OPEN_MAP_FALLBACK = {
   sources: {
     openstreetmap: {
       type: 'raster' as const,
-      tiles: ['https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '© OpenStreetMap contributors © CARTO',
+      attribution: '© OpenStreetMap contributors',
     },
   },
   layers: [
@@ -87,16 +87,19 @@ async function fetchRoute(origin: Coordinates, destination: Coordinates): Promis
   return { coordinates, distance: route.distance, duration: route.duration };
 }
 
-function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
+function MapTilesExperience({ started, destinationId, cityId, onMapReady }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapApi>(null);
   const collisionLayers = useRef<string[]>([]);
   const bikeMarker = useRef<MapApi>(null);
   const bikeRoot = useRef<Root>(null);
   const routeCoordinates = useRef<Coordinates[]>([]);
+  const riderPosition = useRef<Coordinates | null>(null);
+  const lastStoreSync = useRef(0);
   const velocity = useRef(0);
   const heading = useRef(0);
   const destinationRef = useRef(destinationId);
+  const routeGeneration = useRef(0);
   const active = useRef(started);
   const mapReady = useRef(false);
   const camera = useGame((s) => s.camera);
@@ -121,6 +124,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
     async function mountMap() {
       if (!container.current) return;
       const initial = useGame.getState().playerPosition;
+      riderPosition.current = initial;
       const initialCamera = useGame.getState().camera;
       const mapOptions = {
         container: container.current,
@@ -244,20 +248,24 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
   }, [appError, onMapReady]);
 
   async function loadRoute(id: string, origin = useGame.getState().playerPosition) {
+    const generation = ++routeGeneration.current;
+    destinationRef.current = id;
     const destination = getLocation(id);
     if (!destination.routeable) {
       appError('error', 'This island landmark is reached by boat; choose a road destination.');
       return;
     }
-    destinationRef.current = id;
     appError('loading');
     try {
       const result = await fetchRoute(origin, destination.coordinates);
-      if (destinationRef.current !== id) return;
+      if (generation !== routeGeneration.current || destinationRef.current !== id) return;
       routeCoordinates.current = result.coordinates;
       if (result.coordinates.length > 1 && (!active.current || Math.abs(velocity.current) < 0.1)) heading.current = bearingBetween(result.coordinates[0], result.coordinates[1]);
       const currentPosition = useGame.getState().playerPosition;
-      if (!active.current) setPlayerPosition(result.coordinates[0]);
+      if (!active.current) {
+        riderPosition.current = result.coordinates[0];
+        setPlayerPosition(result.coordinates[0]);
+      }
       setRoute(result.distance, result.duration);
       const source = map.current?.getSource('ride-route');
       source?.setData({
@@ -269,17 +277,24 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
       if (!active.current) map.current?.easeTo({ center: result.coordinates[0], zoom: 16.8, pitch: 66, bearing: heading.current, duration: 850 });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not calculate a road route.';
-      if (destinationRef.current === id) appError('error', message);
+      if (generation === routeGeneration.current && destinationRef.current === id) appError('error', message);
     }
   }
 
   useEffect(() => {
     destinationRef.current = destinationId;
+    // Invalidate an in-flight response immediately, before the debounce timer
+    // starts the replacement request (including same-destination retries).
+    routeGeneration.current += 1;
     appError('loading');
     if (!mapReady.current) return;
     const timer = window.setTimeout(() => { void loadRoute(destinationId); }, 1100);
     return () => window.clearTimeout(timer);
   }, [destinationId, routeRequestId]);
+
+  useEffect(() => {
+    riderPosition.current = useGame.getState().playerPosition;
+  }, [cityId]);
 
   useEffect(() => {
     const currentMap = map.current;
@@ -312,7 +327,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
         heading.current = (heading.current - yawRate * 180 / Math.PI * dt + 360) % 360;
         setHeading(Math.round(heading.current));
         const travelDirection = velocity.current >= 0 ? heading.current : heading.current + 180;
-        const position = moveBy(state.playerPosition, travelDirection, Math.abs(velocity.current) * dt);
+        const position = moveBy(riderPosition.current ?? state.playerPosition, travelDirection, Math.abs(velocity.current) * dt);
         const currentMap = map.current;
         let blocked = false;
         if (currentMap && collisionLayers.current.length) {
@@ -327,7 +342,7 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
         }
         if (blocked) velocity.current *= 0.12;
         else {
-          setPlayerPosition(position);
+          riderPosition.current = position;
           bikeMarker.current?.setLngLat(position).setRotation(heading.current);
           if (now - lastCameraUpdate > 180) {
             lastCameraUpdate = now;
@@ -335,11 +350,16 @@ function MapTilesExperience({ started, destinationId, onMapReady }: Props) {
             currentMap?.easeTo({ center: position, bearing: heading.current, pitch: view.pitch, zoom: view.zoom, duration: 175, essential: false });
           }
         }
-        setSpeed(Math.round(Math.abs(velocity.current) * 3.6));
+        if (now - lastStoreSync.current >= 85) {
+          lastStoreSync.current = now;
+          if (!blocked && riderPosition.current) setPlayerPosition(riderPosition.current);
+          setHeading(Math.round(heading.current));
+          setSpeed(Math.round(Math.abs(velocity.current) * 3.6));
+        }
         setBikeMotion(motorcycleLean(velocity.current, yawRate), input.wheelie && input.forward > 0 && velocity.current > 1.5 ? 0.85 : 0, input.brake && velocity.current > 6 ? 0.5 : 0);
       } else {
         velocity.current *= Math.pow(0.05, dt);
-        setSpeed(Math.round(Math.abs(velocity.current) * 3.6));
+        if (now - lastStoreSync.current >= 85) { lastStoreSync.current = now; setSpeed(Math.round(Math.abs(velocity.current) * 3.6)); }
         setBikeMotion(0, 0, 0);
       }
       frame = requestAnimationFrame(drive);

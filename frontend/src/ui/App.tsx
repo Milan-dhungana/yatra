@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { setVirtual, installInput, useGame, type TimeOfDay } from '../game/state';
 import { CITIES, getCity, getCityLocations, getLocation } from '../game/locations';
 import MapExperience from '../game/MapExperience';
+import { engineSoundStart, setEngineMuted } from '../game/engineSound';
+import WorldMapPanel from './WorldMapPanel';
 
 function ControlButton({ label, action, children }: { label: string; action: 'forward' | 'back' | 'left' | 'right' | 'boost' | 'wheelie' | 'brake'; children: string }) {
   return <button
@@ -33,6 +35,35 @@ function distanceMetres(a: [number, number], b: [number, number]) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+function Speedometer({ speed, odometerKm, compact = false }: { speed: number; odometerKm: number; compact?: boolean }) {
+  const maxSpeed = 140;
+  const ratio = Math.max(0, Math.min(speed / maxSpeed, 1));
+  const angle = -125 + ratio * 250;
+  const tickAngles = Array.from({ length: 15 }, (_, i) => -125 + i * (250 / 14));
+  const labels = [0, 35, 70, 105, 140];
+  const odometer = `${Math.floor(odometerKm).toString().padStart(5, '0')}.${Math.floor((odometerKm % 1) * 10)}`;
+  return <div className={compact ? 'speedometer-cluster compact' : 'speedometer-cluster immersive'} aria-label={`Speed ${speed} kilometres per hour, odometer ${odometer} kilometres`}>
+    <div className="meter-topline"><span>YATRA</span><i /><small>STREET</small></div>
+    <svg className="meter-dial" viewBox="0 0 200 126" role="img" aria-label="Speedometer from zero to 140 kilometres per hour">
+      <path className="meter-track" d="M 25 108 A 78 78 0 0 1 175 108" pathLength="100" />
+      <path className="meter-progress" d="M 25 108 A 78 78 0 0 1 175 108" pathLength="100" strokeDasharray={`${ratio * 100} 100`} />
+      {tickAngles.map((tick, index) => {
+        const rad = tick * Math.PI / 180;
+        const outer = 78, inner = index % 2 === 0 ? 67 : 71;
+        return <line key={index} className={index % 2 === 0 ? 'meter-tick major' : 'meter-tick'} x1={100 + Math.sin(rad) * inner} y1={108 - Math.cos(rad) * inner} x2={100 + Math.sin(rad) * outer} y2={108 - Math.cos(rad) * outer} />;
+      })}
+      {labels.map((value, index) => {
+        const tick = -125 + index * 62.5, rad = tick * Math.PI / 180;
+        return <text key={value} className="meter-label" x={100 + Math.sin(rad) * 54} y={108 - Math.cos(rad) * 54 + 3}>{value}</text>;
+      })}
+      <line className="meter-needle" x1="100" y1="108" x2="100" y2="46" transform={`rotate(${angle} 100 108)`} />
+      <circle className="meter-hub" cx="100" cy="108" r="5" />
+    </svg>
+    <div className="meter-digital"><strong>{speed}</strong><span>km/h</span></div>
+    <div className="meter-odo"><span>ODO</span><strong>{odometer}<small>km</small></strong></div>
+  </div>;
+}
+
 export default function App() {
   const [started, setStarted] = useState(true);
   const [mapReady, setMapReady] = useState(false);
@@ -42,12 +73,23 @@ export default function App() {
   const cityId = useGame((s) => s.cityId);
   const paused = useGame((s) => s.paused);
   const speed = useGame((s) => s.speed);
+  const odometerKm = useGame((s) => s.odometerKm);
   const heading = useGame((s) => s.heading);
   const minimapRoads = useGame((s) => s.minimapRoads);
   const playerPosition = useGame((s) => s.playerPosition);
   const routeStatus = useGame((s) => s.routeStatus);
   const routeError = useGame((s) => s.routeError);
   const routeDistance = useGame((s) => s.routeDistance);
+  const deliveryPhase = useGame((s) => s.deliveryPhase);
+  const deliveryTarget = useGame((s) => s.deliveryTarget);
+  const deliveryTargetLabel = useGame((s) => s.deliveryTargetLabel);
+  const deliveryItem = useGame((s) => s.deliveryItem);
+  const deliveryTimeLeft = useGame((s) => s.deliveryTimeLeft);
+  const deliveryScore = useGame((s) => s.deliveryScore);
+  const deliveryCompleted = useGame((s) => s.deliveryCompleted);
+  const setDeliveryIdle = useGame((s) => s.setDeliveryIdle);
+  const [soundOn, setSoundOn] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
   const setCamera = useGame((s) => s.setCamera);
   const setTimeOfDay = useGame((s) => s.setTimeOfDay);
   const setDestination = useGame((s) => s.setDestination);
@@ -63,9 +105,22 @@ export default function App() {
   const etaMinutes = Math.max(1, Math.round(distanceToDestination / 1000 / Math.max(speed, 22) * 60));
 
   useEffect(() => installInput(), []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.key.toLowerCase() !== 'm' || !immersiveRide) return;
+      setMapOpen((open) => {
+        setPaused(!open);
+        return !open;
+      });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [immersiveRide, setPaused]);
 
   const kickStart = () => {
     if (!mapReady) return;
+    engineSoundStart();
     setPaused(false);
     setStarted(true);
   };
@@ -84,7 +139,7 @@ export default function App() {
       </header>
       <section className="launch-layout">
         <div className="launch-title-block">
-          <div className="launch-overline"><span /> A MOTORCYCLE JOURNEY</div>
+          <div className="launch-overline"><span /> NEPAL · A MOTORCYCLE JOURNEY</div>
           <h1>Yatra <span lang="ne">यात्रा</span></h1>
           <p className="launch-subtitle">{city.tagline}</p>
           <p className="launch-description">Real roads, actual destinations.<br />Choose a city and set out to explore.</p>
@@ -93,8 +148,8 @@ export default function App() {
         <div className="ride-setup">
           <div className="setup-heading"><span className="setup-index">01</span><span><small>BEFORE YOU SET OFF</small><b>How do you want to ride?</b></span></div>
           <div className="choice-row camera-choices" role="group" aria-label="Choose camera view">
-            <button className={camera === 'first' ? 'choice-card active' : 'choice-card'} onClick={() => setCamera('first')}><span className="choice-glyph rider-eye">◉</span><span><b>Street chase</b><small>Close to the buildings</small></span><i>{camera === 'first' ? '●' : '○'}</i></button>
-            <button className={camera === 'follow' ? 'choice-card active' : 'choice-card'} onClick={() => setCamera('follow')}><span className="choice-glyph behind-bike">◈</span><span><b>Wide chase</b><small>More streets in view</small></span><i>{camera === 'follow' ? '●' : '○'}</i></button>
+            <button className={camera === 'first' ? 'choice-card active' : 'choice-card'} onClick={() => setCamera('first')}><span className="choice-glyph rider-eye">◉</span><span><b>Rider’s eyes</b><small>Ride through the street</small></span><i>{camera === 'first' ? '●' : '○'}</i></button>
+            <button className={camera === 'follow' ? 'choice-card active' : 'choice-card'} onClick={() => setCamera('follow')}><span className="choice-glyph behind-bike">◈</span><span><b>Behind the bike</b><small>See more of Kathmandu</small></span><i>{camera === 'follow' ? '●' : '○'}</i></button>
           </div>
           <div className="time-heading"><span className="setup-index">02</span><span><small>SET THE ATMOSPHERE</small><b>Time of day</b></span></div>
           <div className="time-choices" role="group" aria-label="Choose time of day">
@@ -130,6 +185,7 @@ export default function App() {
             {cityDestinations.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}
           </select>}
           {immersiveRide && <button className="game-action" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}>View</button>}
+          {immersiveRide && <button className="game-action map-open-button" onClick={() => { setMapOpen(true); setPaused(true); }}>Map <kbd>M</kbd></button>}
           <button className="icon-button pause-button" onClick={() => setPaused(!paused)} aria-label={paused ? 'Resume' : 'Pause'}>{immersiveRide ? paused ? 'Resume' : 'Pause' : paused ? '▶' : 'Ⅱ'}</button>
         </div>
       </header>
@@ -138,7 +194,7 @@ export default function App() {
         <div className="map-destination-list"><span className="map-label">{city.name.toUpperCase()} · DESTINATIONS</span>{cityDestinations.map((place) => <button key={place.id} className={destinationId === place.id ? 'map-destination active' : 'map-destination'} onClick={() => setDestination(place.id)}>{place.name}<span>↗</span></button>)}</div>
       </section>}
       {!immersiveRide && <section className="ride-hud" aria-live="polite">
-        <div className="speedometer"><div className="speed-value">{speed}<small>KM/H</small></div><div className="speed-arc"><i style={{ transform: `rotate(${-125 + Math.min(speed / 80, 1) * 250}deg)` }} /></div></div>
+        <Speedometer speed={speed} odometerKm={odometerKm} compact />
         <div className="vehicle-name"><span className="vehicle-icon">◈</span><span><b>ROAD MOTORCYCLE</b><small>REAL-SCALE 3D MODEL</small></span></div>
       </section>}
       {!immersiveRide && <div className="bottom-bar">
@@ -148,8 +204,24 @@ export default function App() {
       </div>}
       {immersiveRide && <>
         <section className="world-help" aria-label="Driving controls" style={{ top: '18px', bottom: 'auto', width: 'auto', padding: '9px 16px', fontSize: '11px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
-          <span><b>W</b> throttle · <b>S</b> slow/reverse · <b>A</b><b>D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>C</b> camera</span>
+          <span><b>W</b> throttle · <b>S</b> slow/reverse · <b>A</b><b>D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>C</b> camera · <b>M</b> map · <b>B</b> colliders</span>
         </section>
+        {isKathmanduWorld && <section className="delivery-card" aria-label="Food delivery order">
+          <div className="delivery-head">
+            <span className="delivery-badge">{deliveryPhase === 'delivering' ? '🍜' : deliveryPhase === 'failed' ? '⌛' : '🛵'}</span>
+            <div>
+              <b>{deliveryPhase === 'toPickup' ? `Pick up: ${deliveryItem}` : deliveryPhase === 'delivering' ? `Deliver: ${deliveryItem}` : deliveryPhase === 'failed' ? 'Order expired' : 'Food delivery'}</b>
+              <small>{deliveryPhase === 'failed' ? 'The food went cold…' : deliveryTarget ? `${deliveryPhase === 'toPickup' ? 'Go to' : 'Take to'} ${deliveryTargetLabel} · ${formatDistance(distanceMetres(playerPosition, deliveryTarget))}` : 'Start your shift in Basantapur'}</small>
+            </div>
+            <button className="delivery-sound" aria-label={soundOn ? 'Mute all sound' : 'Unmute all sound'} title={soundOn ? 'Mute all sound' : 'Unmute all sound'} onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? '🔊' : '🔇'}</button>
+          </div>
+          {deliveryPhase === 'delivering' && <div className="delivery-timer">
+            <div className="delivery-timer-bar" style={{ width: `${Math.min(100, (deliveryTimeLeft / 180) * 100)}%`, background: deliveryTimeLeft < 15 ? '#e0483a' : '#e8a33a' }} />
+            <span>{Math.floor(deliveryTimeLeft / 60)}:{String(deliveryTimeLeft % 60).padStart(2, '0')}</span>
+          </div>}
+          {deliveryPhase === 'failed' && <button className="delivery-next" onClick={() => setDeliveryIdle()}>Next order →</button>}
+          <div className="delivery-score"><span>Score <b>{deliveryScore}</b></span><span>{deliveryCompleted} delivered</span></div>
+        </section>}
         <section className="world-location-card">
           <div className="world-minimap" aria-hidden="true">
             <svg viewBox="-170 -170 340 340" role="presentation">
@@ -167,8 +239,9 @@ export default function App() {
             <p>{destination.subtitle} · {formatDistance(distanceToDestination)} away</p>
           </div>
         </section>
-        <div className="world-attribution">© OpenStreetMap contributors · ODbL</div>
+        <div className="world-attribution">© OpenStreetMap contributors · ODbL · Copernicus DEM GLO-30</div>
       </>}
+      {mapOpen && immersiveRide && <WorldMapPanel cityId={cityId} playerPosition={playerPosition} destinationId={destinationId} onClose={() => { setMapOpen(false); setPaused(false); }} onStartHere={(id) => { setDestination(id); setMapOpen(false); setPaused(false); }} />}
       <div className="mobile-controls" aria-label="Touch driving controls">
         <div className="steer-controls"><ControlButton label="Steer left" action="left">‹</ControlButton><ControlButton label="Steer right" action="right">›</ControlButton></div>
         <div className="drive-controls"><ControlButton label="Brake" action="brake">−</ControlButton><ControlButton label="Boost" action="boost">⇧</ControlButton><ControlButton label="Wheelie" action="wheelie">↑</ControlButton><ControlButton label="Throttle" action="forward">＋</ControlButton></div>
@@ -192,11 +265,7 @@ export default function App() {
       <div className="eta-badge" style={{ position: 'fixed', left: '22px', top: '174px', bottom: 'auto', zIndex: 4, background: 'rgba(20,28,28,.82)', padding: '5px 12px', fontSize: '11px', color: '#d9e8dc' }}>
         {formatDistance(distanceToDestination)} · ETA {etaMinutes} min
       </div>
-      <div className="speedometer-large" style={{ position: 'fixed', right: '24px', bottom: '24px', zIndex: 4, width: '128px', height: '112px' }}>
-        <div className="speed-value">{speed}</div>
-        <div className="speed-small">KM/H</div>
-        <div className="arc"><i style={{ transform: `rotate(${-125 + Math.min(speed / 120, 1) * 250}deg)` }} /></div>
-      </div>
+      <Speedometer speed={speed} odometerKm={odometerKm} />
     </div>}
 </main>;
 }

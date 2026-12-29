@@ -41,10 +41,160 @@
 .world-minimap svg{padding:0}
 .speedometer-large .speed-small{margin-top:0}
 .speedometer-large .speed-value{margin-top:16px}
+
+/* Nepal-inspired materials: warm stone, terracotta and deep pine. */
+.basantapur-mode .game-action,
+.basantapur-mode .icon-button{
+  border-color:rgba(244,233,211,.55);
+  background:rgba(31,52,46,.82);
+  color:#fff8eb;
+  box-shadow:0 5px 18px rgba(25,29,24,.2);
+  backdrop-filter:blur(10px);
+}
+.basantapur-mode .game-action:hover,
+.basantapur-mode .icon-button:hover{
+  border-color:#e6ad59;
+  background:rgba(57,82,68,.92);
+}
+.basantapur-mode .world-help{
+  background:rgba(29,48,42,.78)!important;
+  border:1px solid rgba(238,221,188,.35);
+  border-radius:10px;
+  box-shadow:0 8px 30px rgba(27,28,22,.2);
+  color:#fff6e7;
+  backdrop-filter:blur(12px);
+}
+.basantapur-mode .world-help b{color:#f1bc68}
+.basantapur-mode .delivery-card{
+  background:rgba(246,239,224,.94);
+  border-color:rgba(112,79,48,.25);
+  color:#253b34;
+  box-shadow:0 12px 36px rgba(35,31,24,.24);
+}
+.basantapur-mode .delivery-head small,
+.basantapur-mode .delivery-score{color:#6e6b5f}
+.basantapur-mode .delivery-score b{color:#a44d35}
+.basantapur-mode .delivery-sound{
+  border-color:rgba(50,78,64,.25);
+  background:#e8dfcc;
+  color:#263a32;
+}
+.basantapur-mode .delivery-timer{background:#ded4c1}
+.basantapur-mode .delivery-next{background:#a64e35}
+.basantapur-mode .world-minimap{
+  border-color:rgba(238,225,197,.88);
+  background:#203b33;
+  box-shadow:0 6px 22px rgba(24,28,23,.34);
+}
+.basantapur-mode .world-minimap .map-fill{fill:#203b33}
+.basantapur-mode .world-minimap .map-roads{stroke:#c9b99a}
+.basantapur-mode .world-location-card h2{color:#fff2dc}
+.basantapur-mode .world-eyebrow{color:#f2bd69}
+.basantapur-mode .speedometer-large{
+  border-color:rgba(243,223,185,.4);
+  background:rgba(27,49,42,.84);
+  color:#fff4df;
+  box-shadow:0 8px 25px rgba(24,28,23,.26);
+}
+.basantapur-mode .speedometer-large .speed-small{color:#efbd70}
+.basantapur-mode .compass-rose{
+  background:rgba(29,50,43,.88)!important;
+  border-color:rgba(240,219,181,.58)!important;
+}
+.basantapur-mode .direction-badge,
+.basantapur-mode .eta-badge{
+  background:rgba(29,50,43,.86)!important;
+  color:#fff2db!important;
+  border:1px solid rgba(240,219,181,.24);
+}
+.basantapur-mode .world-landmark{
+  border-color:rgba(241,206,147,.6);
+  background:rgba(31,51,44,.88);
+}
+.basantapur-mode .world-landmark span{background:#a64e35}
+.map-open-button{display:flex;align-items:center;gap:8px}
+.map-open-button kbd{min-width:18px;height:18px;border-color:rgba(245,232,205,.3);background:rgba(255,255,255,.08)}
+.map-explorer{position:fixed;inset:0;z-index:20;background:#171511;color:#f4eddf;font-family:Georgia,'Times New Roman',serif}
+.map-explorer-canvas{position:absolute;inset:0 0 0 350px;background:#171511}
+.map-explorer-sidebar{position:absolute;z-index:2;inset:0 auto 0 0;width:350px;display:flex;flex-direction:column;background:rgba(24,21,18,.97);border-right:1px solid rgba(220,192,146,.16);box-shadow:12px 0 40px rgba(0,0,0,.22)}
+.map-explorer-heading{position:relative;padding:30px 26px 20px;border-bottom:1px solid rgba(220,192,146,.14)}
+.map-explorer-kicker{color:#d4aa68;font:700 9px Arial,sans-serif;letter-spacing:.2em}
+.map-explorer-close{position:absolute;right:19px;top:19px;width:38px;height:38px;border:1px solid rgba(226,205,170,.22);border-radius:5px;background:transparent;color:#eee3cf;font-size:25px;cursor:pointer}
+.map-explorer-heading h2{margin:15px 0 0;font-size:42px;font-weight:400;letter-spacing:-.04em}
+.map-explorer-heading p{margin:2px 0 0;color:#d2ae74;font-size:16px}
+.map-search{height:48px;margin:18px 22px 11px;padding:0 13px;display:flex;align-items:center;gap:10px;border:1px solid rgba(223,197,158,.23);border-radius:5px;background:rgba(255,255,255,.035);color:#dcb56e}
+.map-search span{font:24px Arial,sans-serif}.map-search input{min-width:0;flex:1;border:0;outline:0;background:transparent;color:#f4eddf;font:14px Arial,sans-serif}.map-search input::placeholder{color:#a79a84}
+.map-place-list{flex:1;overflow:auto;padding:7px 12px 18px}.map-list-label{display:block;padding:8px 12px 10px;color:#aa9b82;font:700 9px Arial,sans-serif;letter-spacing:.17em}
+.map-place-row{width:100%;min-height:62px;padding:9px 10px;display:flex;align-items:center;gap:12px;border:0;border-radius:5px;background:transparent;color:#eee7d9;text-align:left;cursor:pointer}.map-place-row:hover,.map-place-row.active{background:rgba(211,164,92,.12)}
+.map-place-icon{width:30px;height:30px;display:grid;place-items:center;flex:0 0 30px;border:1px solid rgba(199,84,52,.55);border-radius:50%;background:#9f4d35;color:#fff0d6;font:14px Arial,sans-serif}
+.map-place-name{min-width:0;flex:1}.map-place-name b,.map-place-name small{display:block}.map-place-name b{font-size:16px;font-weight:400}.map-place-name small{overflow:hidden;margin-top:3px;color:#ad9f88;font:11px Arial,sans-serif;text-overflow:ellipsis;white-space:nowrap}.map-place-distance{align-self:flex-start;padding-top:3px;color:#cfb27b;font:11px Arial,sans-serif;white-space:nowrap}
+.map-empty{padding:14px;color:#b5a993;font:13px Arial,sans-serif}
+.map-selected-place{padding:16px 24px 20px;border-top:1px solid rgba(220,192,146,.16);background:rgba(255,255,255,.025)}
+.map-selected-place>span,.map-selected-place>b,.map-selected-place>small{display:block}.map-selected-place>span{color:#d4aa68;font:700 9px Arial,sans-serif;letter-spacing:.17em}.map-selected-place>b{margin-top:8px;font-size:20px;font-weight:400}.map-selected-place>small{margin-top:4px;color:#ad9f88;font:11px Arial,sans-serif}.map-selected-place button{width:100%;margin-top:14px;padding:11px 13px;display:flex;justify-content:space-between;border:0;border-radius:4px;background:#f1e8d7;color:#28231c;font:700 13px Arial,sans-serif;cursor:pointer}
+.map-place-photo{height:154px;position:relative;display:block;overflow:hidden;margin-top:12px;border-radius:3px;background:linear-gradient(145deg,#59412a,#98704a 48%,#293c36);color:#fff;text-decoration:none}.map-place-photo img{width:100%;height:100%;display:block;object-fit:cover}.map-place-photo small{position:absolute;right:0;bottom:0;padding:5px 8px;background:rgba(20,17,14,.78);color:#f4eddf;font:10px Arial,sans-serif}.map-route-summary{display:flex;align-items:baseline;gap:7px;margin-top:12px;color:#c9bdab;font:11px Arial,sans-serif}.map-route-summary strong{color:#f4eddf;font-size:14px}.map-route-summary i{color:#d39a45;font-style:normal}
+.map-current-location{width:18px;height:18px;display:block;border:3px solid #fff7e7;border-radius:50%;background:#d78c3b;box-shadow:0 0 0 7px rgba(215,140,59,.28),0 2px 10px #000}
+.map-place-pin{width:30px;height:36px;border:2px solid #f8edda;border-radius:50% 50% 50% 2px;transform:rotate(-45deg);background:#a84e35;color:#fff1d6;font:700 13px Arial,sans-serif;box-shadow:0 2px 7px rgba(0,0,0,.5);cursor:pointer}
+.map-place-pin::first-letter{display:block;transform:rotate(45deg)}.map-place-pin.selected{background:#d89032}
+@media(max-width:700px){.map-explorer-canvas{inset:0}.map-explorer-sidebar{width:min(340px,86vw);box-shadow:14px 0 40px rgba(0,0,0,.42)}.map-explorer-heading{padding:23px 20px 16px}.map-explorer-heading h2{font-size:36px}}
 @media(max-width:900px){
   .world-help{display:none!important}
   .compass-rose{transform:scale(.78);transform-origin:top left}
   .direction-badge{top:116px!important;left:16px!important;font-size:10px!important}
   .eta-badge{top:142px!important;left:16px!important;font-size:9px!important}
   .landmark-select{max-width:132px;font-size:10px}
+}
+.delivery-card{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:5;width:min(430px,calc(100vw - 24px));background:rgba(20,19,18,.82);border:1px solid rgba(226,182,130,.5);border-radius:14px;padding:10px 14px;color:#f4ead9;box-shadow:0 8px 28px rgba(0,0,0,.35);backdrop-filter:blur(6px)}
+.delivery-head{display:flex;align-items:center;gap:10px}
+.delivery-badge{font-size:22px;line-height:1}
+.delivery-head b{font-size:13px;display:block}
+.delivery-head small{font-size:11px;color:#cfc4ae;display:block;margin-top:2px}
+.delivery-sound{margin-left:auto;background:rgba(255,255,255,.08);border:1px solid rgba(224,166,108,.4);border-radius:8px;color:#f4ead9;padding:5px 8px;cursor:pointer;font-size:13px}
+.delivery-timer{position:relative;height:18px;margin-top:9px;background:rgba(255,255,255,.10);border-radius:9px;overflow:hidden}
+.delivery-timer-bar{height:100%;transition:width .3s linear}
+.delivery-timer span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7)}
+.delivery-next{margin-top:9px;width:100%;background:#c8542e;color:#fff;border:0;border-radius:9px;padding:8px;font-weight:800;cursor:pointer;font-size:13px}
+.delivery-score{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:#cfc4ae}
+.delivery-score b{color:#f0b56c}
+@media(max-width:900px){.delivery-card{top:150px}}
+
+/* Motorcycle speedometer and rolling trip odometer */
+.speedometer-cluster{
+  position:relative;z-index:4;width:188px;height:166px;overflow:hidden;
+  border:1px solid rgba(238,220,184,.46);border-radius:16px 16px 24px 24px;
+  background:linear-gradient(155deg,rgba(31,53,46,.96),rgba(15,27,25,.92));
+  box-shadow:0 10px 30px rgba(10,18,16,.38),inset 0 1px rgba(255,255,255,.08);
+  backdrop-filter:blur(12px);color:#fff5e4;font-family:'DM Sans',Arial,sans-serif;
+}
+.meter-topline{position:absolute;left:14px;right:14px;top:10px;display:flex;align-items:center;gap:7px;color:#f2c47b;font-size:8px;font-weight:800;letter-spacing:.19em}
+.meter-topline i{height:1px;flex:1;background:rgba(231,207,167,.24)}
+.meter-topline small{color:#c4cbbf;font-size:7px;letter-spacing:.14em}
+.meter-dial{position:absolute;left:4%;top:24px;width:92%;height:108px;overflow:visible}
+.meter-track,.meter-progress{fill:none;stroke-width:3.2;stroke-linecap:round}
+.meter-track{stroke:rgba(225,215,194,.19)}
+.meter-progress{stroke:#e8ad55;filter:drop-shadow(0 0 4px rgba(232,173,85,.42))}
+.meter-tick{stroke:rgba(235,228,211,.55);stroke-width:1}
+.meter-tick.major{stroke:#f3d9a8;stroke-width:1.7}
+.meter-label{fill:#c2c5b8;font:7px Arial,sans-serif;text-anchor:middle}
+.meter-needle{stroke:#fff2d5;stroke-width:2;stroke-linecap:round;filter:drop-shadow(0 1px 2px #121a17)}
+.meter-hub{fill:#e9ac55;stroke:#fff1d0;stroke-width:1.2}
+.meter-digital{position:absolute;left:0;right:0;top:67px;display:flex;align-items:baseline;justify-content:center;gap:5px;text-shadow:0 2px 5px #111a16}
+.meter-digital strong{font:700 32px/1 Manrope,Arial,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.meter-digital span{color:#e4c58d;font-size:9px;font-weight:800;letter-spacing:.1em}
+.meter-odo{position:absolute;left:13px;right:13px;bottom:10px;height:25px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(232,213,178,.17);border-radius:5px;background:rgba(8,15,14,.48)}
+.meter-odo>span{color:#d9b777;font-size:8px;font-weight:800;letter-spacing:.18em}
+.meter-odo strong{color:#f6ebd5;font:700 12px 'DM Sans',Arial,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.09em}
+.meter-odo small{margin-left:4px;color:#b9b7a9;font-size:8px;letter-spacing:0}
+.speedometer-cluster.compact{width:164px;height:148px;border-radius:14px 14px 20px 20px}
+.speedometer-cluster.immersive{position:fixed;right:24px;bottom:24px}
+.speedometer-cluster.compact .meter-dial{top:21px;height:98px}
+.speedometer-cluster.compact .meter-digital{top:61px}
+.speedometer-cluster.compact .meter-digital strong{font-size:28px}
+.speedometer-cluster.compact .meter-odo{bottom:8px;height:23px}
+@media(max-width:700px){
+  .speedometer-cluster{width:150px;height:145px;border-radius:13px 13px 19px 19px}
+  .speedometer-cluster.immersive{right:14px;bottom:16px}
+  .speedometer-cluster .meter-dial{top:20px;height:96px}
+  .speedometer-cluster .meter-digital{top:60px}
+  .speedometer-cluster .meter-digital strong{font-size:27px}
+  .meter-odo{left:9px;right:9px;bottom:8px}
 }

@@ -22,7 +22,7 @@ export type City = {
 
 export const CITIES: City[] = [
   { id: 'pokhara', name: 'Pokhara', region: 'Gandaki Province', tagline: 'Pokhara, on two wheels.', start: [83.95729, 28.21314], startDestinationId: 'lakeside' },
-  { id: 'kathmandu', name: 'Kathmandu', region: 'Kathmandu Valley', tagline: 'The valley, one street at a time.', start: [85.308247, 27.703916] },
+  { id: 'kathmandu', name: 'Kathmandu', region: 'Kathmandu Valley', tagline: 'Kathmandu, on a Bullet.', start: [85.308247, 27.703916] },
 ];
 
 // Coordinates follow GeoJSON order: longitude, latitude. Landmark references are

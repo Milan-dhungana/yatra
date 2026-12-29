@@ -1,0 +1,206 @@
+// Synthesized motorcycle engine (WebAudio, no audio assets).
+// Created/resumed on a user gesture (Kick-start button / any key). RPM comes
+// from vehiclePhysics.getEngineRpm so the pitch follows the gearbox model.
+let ctx: AudioContext | null = null;
+let osc: OscillatorNode | null = null;
+let osc2: OscillatorNode | null = null;
+let intakeOsc: OscillatorNode | null = null;
+let intakeGain: GainNode | null = null;
+let pulseOsc: OscillatorNode | null = null;
+let pulseDepth: GainNode | null = null;
+let filter: BiquadFilterNode | null = null;
+let gain: GainNode | null = null;
+let noiseGain: GainNode | null = null;
+let master: GainNode | null = null;
+let muted = false;
+type Bed = { panner: PannerNode; gain: GainNode; filter: BiquadFilterNode };
+let trafficBed: Bed | null = null;
+let crowdBed: Bed | null = null;
+let lastAmbientUpdate = 0;
+let nextHorn = 6;
+let nextBell = 12;
+let nextDog = 4;
+let nextBird = 1;
+
+type Point = { x: number; z: number };
+
+function setPan(panner: PannerNode, x: number, z: number) {
+  const px = x - (ctx?.listener.positionX.value ?? 0), pz = z - (ctx?.listener.positionZ.value ?? 0);
+  if (panner.positionX) {
+    panner.positionX.setTargetAtTime(px, ctx!.currentTime, 0.12);
+    panner.positionY.setTargetAtTime(0, ctx!.currentTime, 0.12);
+    panner.positionZ.setTargetAtTime(pz, ctx!.currentTime, 0.12);
+  } else panner.setPosition(px, 0, pz);
+}
+
+function makePanner() {
+  const panner = ctx!.createPanner();
+  panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse';
+  panner.refDistance = 2; panner.maxDistance = 90; panner.rolloffFactor = 1.1;
+  return panner;
+}
+
+function makeNoiseBed(low: number, high: number): Bed {
+  const panner = makePanner();
+  const filter = ctx!.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = (low + high) / 2; filter.Q.value = 0.55;
+  const g = ctx!.createGain(); g.gain.value = 0;
+  const noise = ctx!.createBufferSource();
+  const buffer = ctx!.createBuffer(1, Math.floor(ctx!.sampleRate * 1.25), ctx!.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  noise.buffer = buffer; noise.loop = true;
+  noise.connect(filter); filter.connect(g); g.connect(panner); panner.connect(master!); noise.start();
+  return { panner, gain: g, filter };
+}
+
+export function setEngineMuted(value: boolean) {
+  muted = value;
+  if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.05);
+}
+
+export function engineSoundStart() {
+  if (ctx) { void ctx.resume(); return; }
+  const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
+  filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 420;
+  gain = ctx.createGain();
+  gain.gain.value = muted ? 0 : 0.14;
+  osc = ctx.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.value = 55;
+  osc2 = ctx.createOscillator();
+  osc2.type = 'square';
+  osc2.frequency.value = 28;
+  const g2 = ctx.createGain();
+  g2.gain.value = 0.5;
+  osc.connect(filter); osc2.connect(g2); g2.connect(filter);
+  filter.connect(gain); gain.connect(master);
+  osc.start(); osc2.start();
+  // A low firing pulse gives the bike an uneven single-cylinder idle.
+  // It speeds up with RPM while the saw and square layers add exhaust body.
+  pulseOsc = ctx.createOscillator();
+  pulseOsc.type = 'square'; pulseOsc.frequency.value = 12;
+  pulseDepth = ctx.createGain(); pulseDepth.gain.value = 0.018;
+  pulseOsc.connect(pulseDepth); pulseDepth.connect(gain.gain); pulseOsc.start();
+  // Boost adds a restrained intake whine, so it sounds different from normal
+  // throttle without changing the surrounding traffic and street ambience.
+  intakeOsc = ctx.createOscillator(); intakeOsc.type = 'sine'; intakeOsc.frequency.value = 360;
+  const intakeFilter = ctx.createBiquadFilter(); intakeFilter.type = 'bandpass'; intakeFilter.frequency.value = 1100; intakeFilter.Q.value = 0.7;
+  intakeGain = ctx.createGain(); intakeGain.gain.value = 0;
+  intakeOsc.connect(intakeFilter); intakeFilter.connect(intakeGain); intakeGain.connect(master); intakeOsc.start();
+  // Air/road noise loop, gain follows speed.
+  const len = ctx.sampleRate * 1.5;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf; noise.loop = true;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.6;
+  noiseGain = ctx.createGain(); noiseGain.gain.value = 0;
+  noise.connect(bp); bp.connect(noiseGain); noiseGain.connect(master);
+  noise.start();
+  trafficBed = makeNoiseBed(95, 420);
+  crowdBed = makeNoiseBed(450, 1450);
+  lastAmbientUpdate = 0;
+  nextHorn = 5; nextBell = 11; nextDog = 3; nextBird = 1;
+}
+
+export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number, running: boolean, boost = false) {
+  if (!ctx || !osc || !osc2 || !filter) return;
+  const t = ctx.currentTime;
+  const f = 38 + (rpm / 8000) * 150; // 1400rpm idle ~64Hz, redline ~188Hz
+  osc.frequency.setTargetAtTime(running ? f : 30, t, 0.06);
+  osc2.frequency.setTargetAtTime(f / 2, t, 0.06);
+  if (pulseOsc) pulseOsc.frequency.setTargetAtTime(running ? Math.max(7, rpm / 120) : 0.1, t, 0.08);
+  if (intakeOsc) intakeOsc.frequency.setTargetAtTime(220 + rpm * 0.18 + Math.abs(speedMs) * 10, t, 0.08);
+  filter.frequency.setTargetAtTime(300 + (rpm / 8000) * 1400 + Math.abs(throttle) * 500, t, 0.08);
+  if (gain && !muted) gain.gain.setTargetAtTime(running ? 0.1 + Math.abs(throttle) * 0.09 : 0.05, t, 0.1);
+  if (intakeGain) intakeGain.gain.setTargetAtTime(running && boost ? 0.035 + Math.abs(throttle) * 0.025 : 0, t, 0.12);
+  if (noiseGain) noiseGain.gain.setTargetAtTime(running ? Math.min(0.12, Math.abs(speedMs) * 0.004) : 0, t, 0.15);
+}
+
+export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud') {
+  if (!ctx || muted) return;
+  const t = ctx.currentTime;
+  const tone = (freq: number, at: number, dur: number, type: OscillatorType = 'sine', vol = 0.18) => {
+    const o = ctx!.createOscillator(); const g = ctx!.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t + at); g.gain.exponentialRampToValueAtTime(0.001, t + at + dur);
+    o.connect(g); g.connect(master ?? ctx!.destination); o.start(t + at); o.stop(t + at + dur);
+  };
+  if (kind === 'pickup') { tone(660, 0, 0.12); tone(880, 0.1, 0.18); }
+  else if (kind === 'dropoff') { tone(523, 0, 0.12); tone(659, 0.09, 0.12); tone(784, 0.18, 0.25); }
+  else if (kind === 'fail') { tone(220, 0, 0.25, 'triangle'); tone(165, 0.15, 0.3, 'triangle'); }
+  else tone(70, 0, 0.14, 'sine', 0.3); // thud
+}
+
+function nearest(points: Point[], x: number, z: number): { point: Point; distance: number } | null {
+  let best: Point | null = null, distance = Infinity;
+  for (const point of points) {
+    if (point.x > 1e8 || point.z > 1e8) continue;
+    const d = Math.hypot(point.x - x, point.z - z);
+    if (d < distance) { best = point; distance = d; }
+  }
+  return best ? { point: best, distance } : null;
+}
+
+function oneShot(freqs: number[], x: number, z: number, duration: number, type: OscillatorType = 'sine', volume = 0.07) {
+  if (!ctx || !master || muted) return;
+  const panner = makePanner(); setPan(panner, x, z); panner.connect(master);
+  const t = ctx.currentTime;
+  for (const [i, frequency] of freqs.entries()) {
+    const osc = ctx.createOscillator(), env = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(frequency, t);
+    if (duration > 0.22 && type === 'sine') osc.frequency.exponentialRampToValueAtTime(Math.max(80, frequency * 0.78), t + duration);
+    env.gain.setValueAtTime(volume / Math.max(1, freqs.length), t);
+    env.gain.exponentialRampToValueAtTime(0.001, t + duration * (1 + i * 0.02));
+    osc.connect(env); env.connect(panner); osc.start(t); osc.stop(t + duration + 0.03);
+  }
+  setTimeout(() => { panner.disconnect(); }, (duration + 0.1) * 1000);
+}
+
+/** Update low-cost, reusable positional ambience at a capped 8 Hz. */
+export function engineSoundAmbientUpdate(
+  playerX: number, playerZ: number, traffic: Point[], walkers: Point[], dogs: Point[], birds: Point[], temple: Point, elapsed: number, active: boolean,
+) {
+  if (!ctx || !trafficBed || !crowdBed || elapsed - lastAmbientUpdate < 0.12) return;
+  lastAmbientUpdate = elapsed;
+  const now = ctx.currentTime;
+  const car = nearest(traffic, playerX, playerZ), pedestrian = nearest(walkers, playerX, playerZ);
+  const dog = nearest(dogs, playerX, playerZ), bird = nearest(birds, playerX, playerZ);
+  const bellDistance = Math.hypot(temple.x - playerX, temple.z - playerZ);
+
+  if (car) {
+    setPan(trafficBed.panner, car.point.x, car.point.z);
+    trafficBed.filter.frequency.setTargetAtTime(170 + Math.max(0, 75 - car.distance) * 3, now, 0.2);
+    trafficBed.gain.gain.setTargetAtTime(active ? Math.max(0, 0.055 * (1 - car.distance / 85)) : 0, now, 0.3);
+  } else trafficBed.gain.gain.setTargetAtTime(0, now, 0.25);
+  if (pedestrian) {
+    setPan(crowdBed.panner, pedestrian.point.x, pedestrian.point.z);
+    crowdBed.filter.frequency.setTargetAtTime(570 + Math.sin(elapsed * 2.2) * 110, now, 0.3);
+    crowdBed.gain.gain.setTargetAtTime(active ? Math.max(0, 0.026 * (1 - pedestrian.distance / 55)) : 0, now, 0.35);
+  } else crowdBed.gain.gain.setTargetAtTime(0, now, 0.25);
+  if (!active) return;
+
+  if (car && car.distance < 58 && elapsed > nextHorn) {
+    nextHorn = elapsed + 9 + Math.random() * 15;
+    oneShot([440, 554], car.point.x, car.point.z, 0.34, 'sawtooth', 0.085);
+  }
+  if (bellDistance < 90 && elapsed > nextBell) {
+    nextBell = elapsed + 16 + Math.random() * 17;
+    oneShot([523, 785, 1047, 1318], temple.x, temple.z, 2.4, 'sine', 0.09);
+  }
+  if (dog && dog.distance < 42 && elapsed > nextDog) {
+    nextDog = elapsed + 9 + Math.random() * 13;
+    oneShot([210, 145, 225], dog.point.x, dog.point.z, 0.24, 'triangle', 0.11);
+  }
+  if (bird && bird.distance < 28 && elapsed > nextBird) {
+    nextBird = elapsed + 1.5 + Math.random() * 3.2;
+    oneShot([1760 + Math.random() * 450, 2260 + Math.random() * 500], bird.point.x, bird.point.z, 0.16, 'sine', 0.035);
+  }
+}

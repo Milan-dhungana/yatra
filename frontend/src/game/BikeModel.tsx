@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
-import { MathUtils, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import { Box3, MathUtils, type Group, type Mesh, type MeshStandardMaterial } from 'three';
 import { input, useGame } from './state';
 import RiderModel from './RiderModel';
 
@@ -18,6 +18,13 @@ export default function BikeModel({ includeRider = true, yOffset = 0 }: { includ
     if (rear) rear.rotation.order = 'YXZ';
     return cloned;
   }, [scene]);
+  // GLB export origins are not guaranteed to sit at tyre contact. Align the
+  // complete bike/rider group from the measured model bounds so the tyres
+  // cannot start below the road when the asset is rendered on terrain.
+  const contactOffset = useMemo(() => {
+    const bounds = new Box3().setFromObject(bike);
+    return Number.isFinite(bounds.min.y) ? 0.02 - bounds.min.y : 0;
+  }, [bike]);
 
   const parts = useMemo(() => ({
     front: bike.getObjectByName('wheel-front'),
@@ -37,11 +44,12 @@ export default function BikeModel({ includeRider = true, yOffset = 0 }: { includ
     if (parts.front) {
       parts.front.rotation.y = steer;
       parts.front.rotation.x = wheelAngle.current;
-      parts.front.position.y = MathUtils.damp(parts.front.position.y, 0.31 + state.suspensionDisplacement * 0.45, 12, dt);
+      // Clamp so suspension compression can never push a wheel below contact
+      parts.front.position.y = Math.max(0.30, MathUtils.damp(parts.front.position.y, 0.31 + state.suspensionDisplacement * 0.45, 12, dt));
     }
     if (parts.rear) {
       parts.rear.rotation.x = wheelAngle.current;
-      parts.rear.position.y = MathUtils.damp(parts.rear.position.y, 0.31 + state.suspensionDisplacement * 0.25, 12, dt);
+      parts.rear.position.y = Math.max(0.30, MathUtils.damp(parts.rear.position.y, 0.31 + state.suspensionDisplacement * 0.25, 12, dt));
     }
     if (parts.handlebars) {
       parts.handlebars.rotation.y = steer * 0.85;
@@ -62,10 +70,19 @@ export default function BikeModel({ includeRider = true, yOffset = 0 }: { includ
     }
   });
 
+  const carrying = useGame((s) => s.deliveryPhase === 'delivering');
+
   return (
-    <group ref={root} position={[0, yOffset, 0]}>
+    <group ref={root} position={[0, yOffset + contactOffset, 0]}>
       <primitive object={bike} />
       {includeRider && <RiderModel />}
+      {carrying && (
+        <group position={[0, 0.99, -0.88]}>
+          <mesh castShadow><boxGeometry args={[0.46, 0.36, 0.38]} /><meshStandardMaterial color="#d8542e" roughness={0.6} /></mesh>
+          <mesh position={[0, 0.21, 0]}><boxGeometry args={[0.5, 0.06, 0.42]} /><meshStandardMaterial color="#f2e8dc" roughness={0.6} /></mesh>
+          <mesh position={[0, 0.04, 0.2]}><boxGeometry args={[0.3, 0.12, 0.02]} /><meshStandardMaterial color="#ffffff" roughness={0.5} /></mesh>
+        </group>
+      )}
       <mesh ref={rearLamp} position={[0, 0.795, -1.04]}>
         <boxGeometry args={[0.16, 0.08, 0.05]} />
         <meshStandardMaterial color="#e03128" emissive="#f20c08" emissiveIntensity={0.25} />
