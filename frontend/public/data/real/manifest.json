@@ -1,21 +1,22 @@
 {
- "area": "Basantapur, Kathmandu (first real-world neighbourhood)",
+ "area": "Kathmandu Valley OSM coverage crop (rectangle; source extent, not an administrative boundary)",
+ "boundary_type": "rectangular crop from the bundled OSM dataset extent; no administrative Kathmandu Valley relation was present in the source PBF",
  "bbox": {
-  "min_lon": 85.29,
-  "max_lon": 85.325,
-  "min_lat": 27.692,
-  "max_lat": 27.718
+  "min_lon": 85.242748,
+  "max_lon": 85.429859,
+  "min_lat": 27.644454,
+  "max_lat": 27.819797
  },
  "origin": [
   85.30845,
   27.7045
  ],
- "origin_elev_m": 1304.09,
+ "origin_elev_m": 1302.96,
  "chunk_m": 500.0,
  "grid_step_m": 25,
  "terrain_grid": [
-  140,
-  118
+  740,
+  783
  ],
  "sources": {
   "osm": "OpenStreetMap via Geofabrik nepal-latest.osm.pbf (ODbL)",
@@ -24,17 +25,17 @@
  "postgis": "skipped (--skip-postgis)",
  "postgis_ok": false,
  "counts": {
-  "buildings": 34928,
-  "roads": 2393,
-  "water": 39,
-  "landmarks": 170,
-  "chunks": 55
+  "buildings": 351146,
+  "roads": 33319,
+  "water": 517,
+  "landmarks": 697,
+  "chunks": 1303
  },
  "height_sources": {
-  "median_by_type": 33285,
-  "osm_levels_x3.0": 1545,
-  "osm_height": 35,
-  "median_global": 63
+  "median_by_type": 333659,
+  "osm_height": 219,
+  "osm_levels_x3.0": 16595,
+  "median_global": 673
  },
  "height_note": "osm_height/osm_width are surveyed tags; osm_levels_x3.0, median_* and class_default are estimates (see per-feature source flags).",
  "attribution": "\u00a9 OpenStreetMap contributors (ODbL) \u00b7 Copernicus DEM GLO-30"

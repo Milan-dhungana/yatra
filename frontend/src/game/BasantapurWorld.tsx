@@ -33,7 +33,15 @@ const GRID_SIZE = 200;
 type TerrainData = { origin: Coordinates; originElev: number; minX: number; minZ: number; step: number; cols: number; rows: number; heights: number[] };
 type ChunkWater = { id: number; pts: [number, number][]; closed: boolean; kind: string; name: string };
 type ChunkLandmark = { id: number; name: string; kind: string; lon: number; lat: number; building?: string };
-const REAL_BBOX = { minLon: 85.29, maxLon: 85.325, minLat: 27.692, maxLat: 27.718 };
+type ChunkPayload = {
+  buildings?: Array<{ id: number; pts: [number, number][]; h: number; hs: string; be: number; bt: string; name?: string; tags?: Record<string, string> }>;
+  roads?: Array<{ id: number; pts: [number, number][]; cls: string; w: number; ws: string; bridge?: boolean; name?: string }>;
+  water?: ChunkWater[];
+  landmarks?: ChunkLandmark[];
+};
+// Bounds match the real OSM/DEM crop exported in tools/gis/build_basantapur_real.py.
+// They describe source coverage, not a claimed administrative valley boundary.
+const REAL_BBOX = { minLon: 85.242748, maxLon: 85.429859, minLat: 27.644454, maxLat: 27.819797 };
 const CHUNK_M = 500;
 // Phone/low-power profile: smaller draw radii, no shadow map, plus-shaped chunk fetch.
 const LOW_POWER = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency <= 4 || (typeof window !== 'undefined' && window.innerWidth < 820));
@@ -70,18 +78,17 @@ const ORIGIN: Coordinates = [85.30845, 27.7045];
 const METRES_PER_DEGREE = 111_320;
 const COS_LAT = Math.cos((ORIGIN[1] * Math.PI) / 180);
 
-// World bounds derived from OSM extract (with margin)
-const WORLD_MIN_X = -7000;
-const WORLD_MAX_X = 12600;
-const WORLD_MIN_Z = -13400;
-const WORLD_MAX_Z = 7300;
-
 function localPoint(point: OSMPoint) {
   return [
     (point.lon - ORIGIN[0]) * METRES_PER_DEGREE * COS_LAT,
     -(point.lat - ORIGIN[1]) * METRES_PER_DEGREE,
   ] as const;
 }
+
+const coverageMin = localPoint({ lon: REAL_BBOX.minLon, lat: REAL_BBOX.maxLat });
+const coverageMax = localPoint({ lon: REAL_BBOX.maxLon, lat: REAL_BBOX.minLat });
+const WORLD_MIN_X = coverageMin[0], WORLD_MAX_X = coverageMax[0];
+const WORLD_MIN_Z = coverageMin[1], WORLD_MAX_Z = coverageMax[1];
 
 function geoPoint(x: number, z: number): Coordinates {
   return [ORIGIN[0] + x / (METRES_PER_DEGREE * COS_LAT), ORIGIN[1] - z / METRES_PER_DEGREE];
@@ -600,6 +607,7 @@ function Building({ way, brick, plaster, brickBump, plasterBump }: { way: OSMWay
     [0, 0],
   );
   const pagodaBase = Math.max(height, 7.5);
+  const rooftopTank = !religious && height > 5 && Math.abs(way.id) % 6 === 0 && !!metrics && metrics.area > 38;
   const roofColor = religious ? '#552a20' : hipRoof ? ['#7a3b2a', '#6e3a2c', '#8a4a30', '#5d4a3e'][Math.abs(way.id) % 4] : ['#57382a', '#4e4238', '#63503e'][Math.abs(way.id) % 3];
   return (
     <group position={[0, baseY, 0]}>
@@ -612,6 +620,11 @@ function Building({ way, brick, plaster, brickBump, plasterBump }: { way: OSMWay
       {roofTileGeometry && <lineSegments geometry={roofTileGeometry} renderOrder={2}>
         <lineBasicMaterial color="#3e2921" transparent opacity={0.48} />
       </lineSegments>}
+      {rooftopTank && <group position={[center[0] + metrics!.spanX * 0.19, height, center[1] - metrics!.spanZ * 0.16]}>
+        <mesh position={[0, 0.12, 0]} castShadow><boxGeometry args={[1.45, 0.24, 1.35]} /><meshStandardMaterial color="#8d8878" roughness={0.94} /></mesh>
+        <mesh position={[0, 0.92, 0]} castShadow><cylinderGeometry args={[0.58, 0.62, 1.38, 12]} /><meshStandardMaterial color="#334a48" roughness={0.58} metalness={0.12} /></mesh>
+        <mesh position={[0, 1.63, 0]}><cylinderGeometry args={[0.57, 0.57, 0.08, 12]} /><meshStandardMaterial color="#263b39" roughness={0.65} /></mesh>
+      </group>}
       {religious && <PagodaRoof x={center[0]} z={center[1]} y={pagodaBase} id={way.id} size={Math.max(...points.map((p) => localPoint(p)[0]), -Infinity) - Math.min(...points.map((p) => localPoint(p)[0]), Infinity)} />}
     </group>
   );
@@ -1313,6 +1326,11 @@ function MountainSkyline({ focus, dusk }: { focus: { x: number; z: number }; dus
 }
 
 function Stall({ x, z, color, phase }: { x: number; z: number; color: string; phase: number }) {
+  const goods = Array.from({ length: 9 }, (_, i) => ({
+    x: -0.62 + (i % 3) * 0.62,
+    z: -0.34 + Math.floor(i / 3) * 0.34,
+    color: ['#d8a33a', '#a84c35', '#72904b', '#e0bf68'][Math.floor((i * 7 + phase) % 4)],
+  }));
   return (
     <group position={[x, 0, z]}>
       <mesh position={[0, 0.7, 0]} castShadow>
@@ -1327,6 +1345,10 @@ function Stall({ x, z, color, phase }: { x: number; z: number; color: string; ph
         <boxGeometry args={[1.95, 0.2, 1.35]} />
         <meshStandardMaterial color="#835333" />
       </mesh>
+      {goods.map((item, index) => <mesh key={index} position={[item.x, 0.91 + (index % 2) * 0.025, item.z]} castShadow>
+        <sphereGeometry args={[0.15, 8, 7]} />
+        <meshStandardMaterial color={item.color} roughness={0.82} />
+      </mesh>)}
       <NPC x={0.1} z={1.1} color="#853d32" phase={phase} scale={0.78} />
     </group>
   );
@@ -1347,10 +1369,26 @@ function NPC({ x, z, color, phase, scale = 1 }: { x: number; z: number; color: s
         <sphereGeometry args={[0.19, 10, 8]} />
         <meshStandardMaterial color="#b9855d" roughness={0.88} />
       </mesh>
-      <mesh position={[0, 1.72, 0]} castShadow>
-        <cylinderGeometry args={[0.21, 0.23, 0.11, 8]} />
-        <meshStandardMaterial color="#3a3028" roughness={0.9} />
+      <mesh position={[0, 1.7, -0.055]} scale={[1, 0.56, 0.9]} castShadow>
+        <sphereGeometry args={[0.2, 10, 7]} />
+        <meshStandardMaterial color="#25211d" roughness={0.96} />
       </mesh>
+      <mesh position={[-0.065, 1.57, 0.16]}><sphereGeometry args={[0.018, 6, 5]} /><meshStandardMaterial color="#211914" /></mesh>
+      <mesh position={[0.065, 1.57, 0.16]}><sphereGeometry args={[0.018, 6, 5]} /><meshStandardMaterial color="#211914" /></mesh>
+      <mesh position={[-0.25, 0.98, 0]} rotation={[0, 0, -0.16]} castShadow>
+        <capsuleGeometry args={[0.075, 0.43, 3, 6]} />
+        <meshStandardMaterial color={color} roughness={0.9} />
+      </mesh>
+      <mesh position={[0.25, 0.98, 0]} rotation={[0, 0, 0.16]} castShadow>
+        <capsuleGeometry args={[0.075, 0.43, 3, 6]} />
+        <meshStandardMaterial color={color} roughness={0.9} />
+      </mesh>
+      <mesh position={[-0.28, 0.68, 0.015]}><sphereGeometry args={[0.075, 8, 6]} /><meshStandardMaterial color="#b9855d" roughness={0.9} /></mesh>
+      <mesh position={[0.28, 0.68, 0.015]}><sphereGeometry args={[0.075, 8, 6]} /><meshStandardMaterial color="#b9855d" roughness={0.9} /></mesh>
+      {Math.round(phase * 10) % 3 === 0 && <group position={[0.31, 1.02, -0.12]} rotation={[0, 0, -0.12]}>
+        <mesh position={[0, -0.12, 0]}><boxGeometry args={[0.36, 0.42, 0.14]} /><meshStandardMaterial color="#9a6840" roughness={0.94} /></mesh>
+        <mesh position={[-0.12, 0.16, 0.04]} rotation={[0, 0, -0.22]}><boxGeometry args={[0.055, 0.4, 0.045]} /><meshStandardMaterial color="#503b2c" roughness={0.92} /></mesh>
+      </group>}
       <mesh position={[-0.11, 0.34, 0]}>
         <capsuleGeometry args={[0.07, 0.48, 2, 5]} />
         <meshStandardMaterial color="#373b42" />
@@ -1713,7 +1751,7 @@ function mergeIndex(a: OSMIndex, b: OSMIndex): OSMIndex {
   return { roads: mergeGrid(a.roads, b.roads), buildings: mergeGrid(a.buildings, b.buildings) };
 }
 
-function chunkWays(data: { buildings?: Array<{ id: number; pts: [number, number][]; h: number; hs: string; be: number; bt: string; name?: string; tags?: Record<string, string> }>; roads?: Array<{ id: number; pts: [number, number][]; cls: string; w: number; ws: string; bridge?: boolean; name?: string }> }) {
+function chunkWays(data: ChunkPayload) {
   const toGeo = (pts: [number, number][]) => pts.map(([x, z]) => { const [lon, lat] = geoPoint(x, z); return { lon, lat }; });
   const buildings: OSMWay[] = (data.buildings ?? []).filter((b) => b.pts.length >= 4).map((b) => ({
     id: b.id + 20_000_000, type: 'way', geometry: toGeo(b.pts),
@@ -1760,8 +1798,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const lifeRef = useRef<LifeRef['current']>({
     // A distant sentinel prevents the first collision tick from treating
     // uninitialized agents as if they were clustered at the world origin.
-    traffic: Array.from({ length: 24 }, () => ({ x: 1e9, z: 1e9 })),
-    walkers: Array.from({ length: 18 }, () => ({ x: 1e9, z: 1e9 })),
+    traffic: Array.from({ length: 28 }, () => ({ x: 1e9, z: 1e9 })),
+    walkers: Array.from({ length: 22 }, () => ({ x: 1e9, z: 1e9 })),
     dogs: Array.from({ length: 4 }, () => ({ x: 1e9, z: 1e9 })),
     cows: Array.from({ length: 2 }, () => ({ x: 1e9, z: 1e9 })),
     birds: Array.from({ length: 20 }, () => ({ x: 1e9, z: 1e9 })),
@@ -1775,12 +1813,13 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const [chunkFocus, setChunkFocus] = useState({ x: initialSpawn.x, z: initialSpawn.z });
   const chunkAnchor = useRef({ x: initialSpawn.x, z: initialSpawn.z });
 
-  // Stream 500 m real-world chunks (3x3 around focus); cached for the session.
-  const [realBuildings, setRealBuildings] = useState<OSMWay[]>([]);
-  const [realRoads, setRealRoads] = useState<OSMWay[]>([]);
-  const [realWater, setRealWater] = useState<ChunkWater[]>([]);
-  const [chunkLandmarks, setChunkLandmarks] = useState<ChunkLandmark[]>([]);
+  // Keep only the active 3x3 chunk window in memory. The earlier append-only
+  // arrays retained every explored valley chunk and grew for the whole session.
+  const [loadedChunks, setLoadedChunks] = useState<Record<string, ChunkPayload>>({});
+  const loadedChunksRef = useRef<Record<string, ChunkPayload>>({});
+  const activeChunkKeys = useRef<Set<string>>(new Set());
   const requestedChunks = useRef<Set<string>>(new Set());
+  const missingChunks = useRef<Set<string>>(new Set());
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
@@ -1791,36 +1830,55 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   }, []);
   useEffect(() => {
     const ccx = Math.floor(chunkFocus.x / CHUNK_M), ccz = Math.floor(chunkFocus.z / CHUNK_M);
+    const desired = new Set<string>();
     for (let gx = ccx - 1; gx <= ccx + 1; gx++) {
       for (let gz = ccz - 1; gz <= ccz + 1; gz++) {
         if (LOW_POWER && gx !== ccx && gz !== ccz) continue; // plus-shaped fetch on phones
-        const key = `${gx}_${gz}`;
-        if (requestedChunks.current.has(key)) continue;
-        requestedChunks.current.add(key);
-        void (async () => {
-          for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-              const response = await fetch(`/data/real/chunks/${key}.json`);
-              // Missing edge tiles are expected; the bundled map remains the fallback.
-              if (response.status === 404) return;
-              if (!response.ok) throw new Error(`Chunk ${key} returned ${response.status}`);
-              const data = await response.json();
-              const { buildings, roads } = chunkWays(data);
-              if (buildings.length) setRealBuildings((p) => [...p, ...buildings]);
-              if (roads.length) setRealRoads((p) => [...p, ...roads]);
-              if (Array.isArray(data.water) && data.water.length) setRealWater((p) => [...p, ...(data.water as ChunkWater[])]);
-              if (Array.isArray(data.landmarks) && data.landmarks.length) setChunkLandmarks((p) => [...p, ...(data.landmarks as ChunkLandmark[])]);
-              return;
-            } catch {
-              if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
-            }
-          }
-          requestedChunks.current.delete(key);
-          window.setTimeout(() => setChunkFocus((focus) => ({ ...focus })), 1800);
-        })();
+        desired.add(`${gx}_${gz}`);
       }
     }
+    activeChunkKeys.current = desired;
+    const kept = Object.fromEntries(Object.entries(loadedChunksRef.current).filter(([key]) => desired.has(key)));
+    loadedChunksRef.current = kept;
+    setLoadedChunks(kept);
+    for (const key of desired) {
+      if (loadedChunksRef.current[key] || requestedChunks.current.has(key) || missingChunks.current.has(key)) continue;
+      requestedChunks.current.add(key);
+      void (async () => {
+        let succeeded = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const response = await fetch(`/data/real/chunks/${key}.json`);
+            if (response.status === 404) { missingChunks.current.add(key); break; }
+            if (!response.ok) throw new Error(`Chunk ${key} returned ${response.status}`);
+            const data = await response.json() as ChunkPayload;
+            if (activeChunkKeys.current.has(key)) setLoadedChunks((previous) => {
+              const next = { ...previous, [key]: data };
+              loadedChunksRef.current = next;
+              return next;
+            });
+            succeeded = true;
+            break;
+          } catch {
+            if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
+          }
+        }
+        requestedChunks.current.delete(key);
+        if (!succeeded && !missingChunks.current.has(key)) window.setTimeout(() => setChunkFocus((focus) => ({ ...focus })), 1800);
+      })();
+    }
   }, [chunkFocus]);
+
+  const { realBuildings, realRoads, realWater, chunkLandmarks } = useMemo(() => {
+    const buildings: OSMWay[] = [], roads: OSMWay[] = [], water: ChunkWater[] = [], landmarks: ChunkLandmark[] = [];
+    for (const data of Object.values(loadedChunks)) {
+      const ways = chunkWays(data);
+      buildings.push(...ways.buildings); roads.push(...ways.roads);
+      if (data.water) water.push(...data.water);
+      if (data.landmarks) landmarks.push(...data.landmarks);
+    }
+    return { realBuildings: buildings, realRoads: roads, realWater: water, chunkLandmarks: landmarks };
+  }, [loadedChunks]);
 
   const spatialIndex = useMemo(() => {
     const realIndex = indexWorld({ elements: [...realBuildings, ...realRoads] });

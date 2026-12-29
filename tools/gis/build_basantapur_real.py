@@ -15,10 +15,13 @@ value is flagged (height_source / width_source) and never presented as surveyed.
 import argparse, json, math, os, re, statistics, sys
 from collections import defaultdict
 
-ORIGIN = (85.30845, 27.7045)          # matches BasantapurWorld.tsx
+ORIGIN = (85.30845, 27.7045)          # shared local tangent-plane origin in BasantapurWorld.tsx
 METRES_PER_DEGREE = 111_320.0
 COS_LAT = math.cos(math.radians(ORIGIN[1]))
-BBOX = dict(min_lon=85.2900, max_lon=85.3250, min_lat=27.6920, max_lat=27.7180)
+# This is the exact lon/lat extent of the bundled Kathmandu OSM dataset. The
+# Geofabrik PBF does not contain a Kathmandu Valley administrative relation,
+# so this is intentionally described as a coverage crop, not an official edge.
+BBOX = dict(min_lon=85.242748, max_lon=85.429859, min_lat=27.644454, max_lat=27.819797)
 CHUNK = 500.0
 ROAD_DEFAULTS = {
     'motorway': 9.0, 'motorway_link': 6.0, 'trunk': 9.0, 'trunk_link': 6.0,
@@ -61,10 +64,11 @@ def extract_osm(pbf):
     class RelH(osmium.SimpleHandler):
         def relation(self, r):
             tags = {t.k: t.v for t in r.tags}
-            if any(k in tags for k in ('building', 'building:part', 'water', 'natural', 'landuse', 'type')):
-                relations[r.id] = tags
-                for mem in r.members:
-                    if mem.type == 'w': rel_member_ways.add(mem.ref)
+            if tags.get('building') or tags.get('building:part'):
+                members = [(mem.ref, mem.role) for mem in r.members if mem.type == 'w' and mem.role in ('outer', 'inner', '')]
+                if members:
+                    relations[r.id] = (tags, members)
+                    rel_member_ways.update(ref for ref, _role in members)
     class WayH(osmium.SimpleHandler):
         def __init__(self): self.ways = []
         def way(self, w):
@@ -81,6 +85,38 @@ def extract_osm(pbf):
     print(f'nodes={len(nodes)} ways={len(ways)} relations={len(relations)}', file=sys.stderr)
     return nodes, ways, relations
 
+def relation_outer_rings(relations, ways, nodes):
+    """Assemble closed OSM building-relation outer rings from member ways."""
+    way_nodes = {wid: ids for wid, ids, _tags in ways}
+    result = []
+    for relation_id, (tags, members) in relations.items():
+        pieces = [way_nodes[ref][:] for ref, role in members if role != 'inner' and ref in way_nodes and len(way_nodes[ref]) >= 2]
+        rings = []
+        while pieces:
+            ring = pieces.pop()
+            changed = True
+            while changed and ring[0] != ring[-1]:
+                changed = False
+                for i, part in enumerate(pieces):
+                    if ring[-1] == part[0]:
+                        ring.extend(part[1:])
+                    elif ring[-1] == part[-1]:
+                        ring.extend(reversed(part[:-1]))
+                    elif ring[0] == part[-1]:
+                        ring = part[:-1] + ring
+                    elif ring[0] == part[0]:
+                        ring = list(reversed(part[1:])) + ring
+                    else:
+                        continue
+                    pieces.pop(i)
+                    changed = True
+                    break
+            if len(ring) >= 4 and ring[0] == ring[-1] and all(node_id in nodes for node_id in ring):
+                rings.append(ring)
+        for ring_index, ring in enumerate(rings):
+            result.append((-(relation_id * 10 + ring_index + 1), ring, tags))
+    return result
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pbf', default='/tmp/opencode/nepal-latest.osm.pbf')
@@ -90,7 +126,10 @@ def main():
     ap.add_argument('--skip-postgis', action='store_true')
     args = ap.parse_args()
 
-    nodes, ways, _relations = extract_osm(args.pbf)
+    nodes, ways, relations = extract_osm(args.pbf)
+    relation_buildings = relation_outer_rings(relations, ways, nodes)
+    relation_way_ids = {ref for _tags, members in relations.values() for ref, role in members if role != 'inner'}
+    ways = [way for way in ways if way[0] not in relation_way_ids] + relation_buildings
 
     # ---- DEM: smoothed ground approximation (DSM -> median+gaussian), sampled bilinearly
     import rasterio
@@ -250,6 +289,9 @@ def main():
         chunks[(cx, cz)]['landmarks'].append(lm)
 
     os.makedirs(f"{args.out}/chunks", exist_ok=True)
+    for name in os.listdir(f"{args.out}/chunks"):
+        if name.endswith('.json'):
+            os.remove(f"{args.out}/chunks/{name}")
     for (cx, cz), data in sorted(chunks.items()):
         if not (data['buildings'] or data['roads']): continue
         with open(f"{args.out}/chunks/{cx}_{cz}.json", 'w') as f:
@@ -258,7 +300,8 @@ def main():
     hs_counts = defaultdict(int)
     for b in buildings: hs_counts[b['hs']] += 1
     manifest = dict(
-        area='Basantapur, Kathmandu (first real-world neighbourhood)',
+        area='Kathmandu Valley OSM coverage crop (rectangle; source extent, not an administrative boundary)',
+        boundary_type='rectangular crop from the bundled OSM dataset extent; no administrative Kathmandu Valley relation was present in the source PBF',
         bbox=BBOX, origin=list(ORIGIN), origin_elev_m=round(origin_elev, 2),
         chunk_m=CHUNK, grid_step_m=25, terrain_grid=[tcols, trows],
         sources=dict(osm='OpenStreetMap via Geofabrik nepal-latest.osm.pbf (ODbL)',

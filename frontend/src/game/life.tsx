@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { useFrame } from '@react-three/fiber';
 import type { RoadLike } from './streetKit';
 import { trafficGeometries } from './trafficModels';
@@ -10,17 +11,21 @@ import { useGame } from './state';
 // also published through lifeRef so the player bike can collide with them.
 export type LifeRef = { current: { traffic: { x: number; z: number }[]; walkers: { x: number; z: number }[]; dogs: { x: number; z: number }[]; cows: { x: number; z: number }[]; birds: { x: number; z: number }[] } };
 
-type Path = { pts: [number, number][]; cum: number[]; total: number; width: number; minX: number; minZ: number; maxX: number; maxZ: number };
+type EndpointLink = { pathIndex: number; atStart: boolean };
+type Junction = { key: string; x: number; z: number; phase: number; width: number; tangentX: number; tangentZ: number };
+type Path = {
+  pts: [number, number][]; cum: number[]; total: number; width: number;
+  minX: number; minZ: number; maxX: number; maxZ: number;
+  curve: THREE.CatmullRomCurve3; startNode: string; endNode: string;
+  startLinks: EndpointLink[]; endLinks: EndpointLink[];
+  startJunction: { key: string; phase: number } | null; endJunction: { key: string; phase: number } | null;
+};
 function pointAt(path: Path, s: number) {
-  const { pts, cum } = path;
-  let i = 1;
-  while (i < cum.length - 1 && cum[i] < s) i++;
-  const segLen = Math.max(0.001, cum[i] - cum[i - 1]);
-  const t = THREE.MathUtils.clamp((s - cum[i - 1]) / segLen, 0, 1);
-  const x = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t;
-  const z = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t;
-  const dx = (pts[i][0] - pts[i - 1][0]) / segLen, dz = (pts[i][1] - pts[i - 1][1]) / segLen;
-  return { x, z, dx, dz };
+  const t = THREE.MathUtils.clamp(s / Math.max(0.001, path.total), 0, 1);
+  const point = path.curve.getPointAt(t);
+  const tangent = path.curve.getTangentAt(t);
+  const length = Math.hypot(tangent.x, tangent.z) || 1;
+  return { x: point.x, z: point.z, dx: tangent.x / length, dz: tangent.z / length };
 }
 function keepOffMotorRoads(paths: Path[], x: number, z: number) {
   let px = x, pz = z;
@@ -51,9 +56,115 @@ function keepOffMotorRoads(paths: Path[], x: number, z: number) {
 }
 const hash01 = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
 
-const WALKERS = 18, VEHICLES = 24, DOGS = 4, COWS = 2, PIGEONS_GROUND = 20, PIGEONS_FLY = 8;
+function createCrossingRig() {
+  const root = new THREE.Group();
+  const hips = new THREE.Bone(); hips.name = 'Hips'; hips.position.y = 0.88; root.add(hips);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.43, 3, 8), new THREE.MeshStandardMaterial({ color: '#426450', roughness: 0.9 }));
+  torso.position.y = 0.22; hips.add(torso);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), new THREE.MeshStandardMaterial({ color: '#bd8968', roughness: 0.9 }));
+  head.position.y = 0.61; hips.add(head);
+  const leftLeg = new THREE.Bone(); leftLeg.name = 'LeftLeg'; leftLeg.position.set(-0.12, -0.1, 0); hips.add(leftLeg);
+  const rightLeg = new THREE.Bone(); rightLeg.name = 'RightLeg'; rightLeg.position.set(0.12, -0.1, 0); hips.add(rightLeg);
+  const legMat = new THREE.MeshStandardMaterial({ color: '#3c4149', roughness: 0.96 });
+  for (const bone of [leftLeg, rightLeg]) {
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.56, 3, 7), legMat);
+    leg.position.y = -0.36; bone.add(leg);
+  }
+  const leftArm = new THREE.Bone(); leftArm.name = 'LeftArm'; leftArm.position.set(-0.24, 0.4, 0); hips.add(leftArm);
+  const rightArm = new THREE.Bone(); rightArm.name = 'RightArm'; rightArm.position.set(0.24, 0.4, 0); hips.add(rightArm);
+  const armMat = new THREE.MeshStandardMaterial({ color: '#bd8968', roughness: 0.9 });
+  for (const bone of [leftArm, rightArm]) {
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.48, 3, 7), armMat);
+    arm.position.y = -0.26; bone.add(arm);
+  }
+  root.traverse((obj) => { if (obj instanceof THREE.Mesh) { obj.castShadow = true; obj.receiveShadow = true; } });
+  return root;
+}
+
+const crossingClip = new THREE.AnimationClip('walk', 0.8, [
+  new THREE.NumberKeyframeTrack('LeftLeg.rotation[x]', [0, 0.2, 0.4, 0.6, 0.8], [0.48, 0, -0.48, 0, 0.48]),
+  new THREE.NumberKeyframeTrack('RightLeg.rotation[x]', [0, 0.2, 0.4, 0.6, 0.8], [-0.48, 0, 0.48, 0, -0.48]),
+  new THREE.NumberKeyframeTrack('LeftArm.rotation[x]', [0, 0.2, 0.4, 0.6, 0.8], [-0.28, 0, 0.28, 0, -0.28]),
+  new THREE.NumberKeyframeTrack('RightArm.rotation[x]', [0, 0.2, 0.4, 0.6, 0.8], [0.28, 0, -0.28, 0, 0.28]),
+]);
+
+function CrossingWalker({ junction, side, groundY }: {
+  junction: Junction; side: number; groundY: (x: number, z: number) => number;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const actionRef = useRef<THREE.AnimationAction | null>(null);
+  const rig = useMemo(() => {
+    const cloned = SkeletonUtils.clone(createCrossingRig()) as THREE.Group;
+    const mixer = new THREE.AnimationMixer(cloned);
+    mixerRef.current = mixer;
+    actionRef.current = mixer.clipAction(crossingClip);
+    actionRef.current.play();
+    return cloned;
+  }, []);
+  useEffect(() => () => { mixerRef.current?.stopAllAction(); }, []);
+  useFrame((state, delta) => {
+    const phase = (state.clock.elapsedTime + junction.phase) % 32;
+    const crossing = phase >= 23 && phase < 31;
+    actionRef.current?.setEffectiveTimeScale(crossing ? 1 : 0);
+    mixerRef.current?.update(Math.min(delta, 0.05));
+    const group = groupRef.current;
+    if (!group) return;
+    const along = crossing ? THREE.MathUtils.clamp((phase - 23) / 8, 0, 1) : 0;
+    const span = junction.width * 0.5 + 2.3;
+    const crossX = -junction.tangentZ, crossZ = junction.tangentX;
+    const travel = (along - 0.5) * span * 2 * (side === 0 ? 1 : -1);
+    const x = junction.x + crossX * travel, z = junction.z + crossZ * travel;
+    group.visible = crossing;
+    group.position.set(x, groundY(x, z), z);
+    group.rotation.y = Math.atan2(crossX * (side === 0 ? 1 : -1), crossZ * (side === 0 ? 1 : -1));
+  });
+  return <group ref={groupRef}><primitive object={rig} /></group>;
+}
+
+function TrafficSignal({ junction, groundY }: { junction: Junction; groundY: (x: number, z: number) => number }) {
+  const green = useRef<THREE.MeshStandardMaterial>(null);
+  const yellow = useRef<THREE.MeshStandardMaterial>(null);
+  const red = useRef<THREE.MeshStandardMaterial>(null);
+  const x = junction.x - junction.tangentZ * (junction.width * 0.5 + 1.8);
+  const z = junction.z + junction.tangentX * (junction.width * 0.5 + 1.8);
+  const y = groundY(x, z);
+  useFrame((state) => {
+    const phase = (state.clock.elapsedTime + junction.phase) % 32;
+    const active = phase < 18 ? green : phase < 21 ? yellow : red;
+    for (const ref of [green, yellow, red]) {
+      if (!ref.current) continue;
+      const on = ref === active;
+      ref.current.emissiveIntensity = on ? 2.8 : 0.04;
+      ref.current.color.set(on ? (ref === green ? '#37e66b' : ref === yellow ? '#ffc247' : '#ff4d43') : '#1a1a1a');
+      ref.current.emissive.set(on ? (ref === green ? '#24c45a' : ref === yellow ? '#e49a21' : '#db3028') : '#000000');
+    }
+  });
+  return <group position={[x, y, z]}>
+    <mesh position={[0, 2.05, 0]} castShadow><cylinderGeometry args={[0.09, 0.11, 4.1, 8]} /><meshStandardMaterial color="#343b37" roughness={0.82} /></mesh>
+    <mesh position={[0, 3.45, 0]}><boxGeometry args={[0.38, 0.94, 0.3]} /><meshStandardMaterial color="#242a27" roughness={0.8} /></mesh>
+    <mesh position={[0, 3.73, 0.16]}><sphereGeometry args={[0.085, 10, 8]} /><meshStandardMaterial ref={red} color="#1a1a1a" emissive="#000" emissiveIntensity={0.04} /></mesh>
+    <mesh position={[0, 3.45, 0.16]}><sphereGeometry args={[0.085, 10, 8]} /><meshStandardMaterial ref={yellow} color="#1a1a1a" emissive="#000" emissiveIntensity={0.04} /></mesh>
+    <mesh position={[0, 3.17, 0.16]}><sphereGeometry args={[0.085, 10, 8]} /><meshStandardMaterial ref={green} color="#1a1a1a" emissive="#000" emissiveIntensity={0.04} /></mesh>
+  </group>;
+}
+
+function CrosswalkMarking({ junction, groundY }: { junction: Junction; groundY: (x: number, z: number) => number }) {
+  const yaw = Math.atan2(junction.tangentX, junction.tangentZ);
+  const y = groundY(junction.x, junction.z) + 0.025;
+  return <group position={[junction.x, y, junction.z]} rotation={[0, yaw, 0]}>
+    {[-2, -1, 0, 1, 2].map((stripe) => <mesh key={stripe} position={[0, 0, stripe * 0.62]} rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[Math.max(2.8, junction.width - 1), 0.34]} />
+      <meshStandardMaterial color="#eee7d6" roughness={0.95} />
+    </mesh>)}
+  </group>;
+}
+
+const WALKERS = 22, VEHICLES = 28, DOGS = 4, COWS = 2, PIGEONS_GROUND = 20, PIGEONS_FLY = 8;
 const ACTIVE_RADIUS = 120;
-const VEHICLE_TYPES = [0, 2, 3, 1, 4, 5, 0, 3, 6, 2, 1, 7, 0, 4, 3, 5, 2, 6, 1, 0, 7, 3, 4, 2];
+// A street mix based on Kathmandu traffic: bikes, scooters, taxis, microbuses,
+// Safa tempos, jeeps and a few three-wheel tempos.
+const VEHICLE_TYPES = [0, 2, 3, 1, 4, 5, 0, 3, 6, 2, 1, 8, 0, 4, 3, 5, 2, 6, 1, 0, 7, 3, 4, 8, 2, 5, 1, 6];
 const VEHICLE_COUNTS = VEHICLE_TYPES.reduce((counts, type) => { counts[type] += 1; return counts; }, Array(trafficGeometries.length).fill(0) as number[]);
 
 export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef }: {
@@ -64,7 +175,7 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
   plaza: [number, number];
   lifeRef: LifeRef;
 }) {
-  const paths = useMemo<Path[]>(() => {
+  const { paths, intersections } = useMemo(() => {
     const out: Path[] = [];
     for (const road of roads) {
       const pts = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
@@ -74,9 +185,51 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
       for (const [x, z] of pts) { minX = Math.min(minX, x); minZ = Math.min(minZ, z); maxX = Math.max(maxX, x); maxZ = Math.max(maxZ, z); }
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const total = cum[cum.length - 1];
-      if (total > 25) out.push({ pts, cum, total, width: widthOf(road), minX, minZ, maxX, maxZ });
+      if (total > 25 && widthOf(road) >= 3.8) {
+        const nodeKey = ([x, z]: [number, number]) => `${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`;
+        const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
+        out.push({
+          pts, cum, total, width: widthOf(road), minX, minZ, maxX, maxZ, curve,
+          startNode: nodeKey(pts[0]), endNode: nodeKey(pts[pts.length - 1]),
+          startLinks: [], endLinks: [], startJunction: null, endJunction: null,
+        });
+      }
     }
-    return out;
+    const nodeLinks = new Map<string, EndpointLink[]>();
+    out.forEach((path, pathIndex) => {
+      for (const [key, atStart] of [[path.startNode, true], [path.endNode, false]] as const) {
+        const links = nodeLinks.get(key) ?? [];
+        links.push({ pathIndex, atStart });
+        nodeLinks.set(key, links);
+      }
+    });
+    const signalAt = (key: string) => {
+      const [x, z] = key.split(':').map(Number);
+      const seed = Math.round(x * 53 + z * 97);
+      return { key, phase: hash01(seed) * 32 };
+    };
+    const visibleIntersections: Junction[] = [];
+    for (const [key, links] of nodeLinks) {
+      const signal = links.length >= 3 ? signalAt(key) : null;
+      for (const link of links) {
+        const path = out[link.pathIndex];
+        const allLinks = nodeLinks.get(key) ?? [];
+        if (link.atStart) {
+          path.startLinks = allLinks;
+          path.startJunction = signal;
+        } else {
+          path.endLinks = allLinks;
+          path.endJunction = signal;
+        }
+      }
+      if (signal) {
+        const [x, z] = key.split(':').map(Number);
+        const reference = out[links[0].pathIndex];
+        const at = pointAt(reference, links[0].atStart ? 0 : reference.total);
+        visibleIntersections.push({ key, x, z, phase: signal.phase, width: Math.max(...links.map((link) => out[link.pathIndex].width)), tangentX: at.dx, tangentZ: at.dz });
+      }
+    }
+    return { paths: out, intersections: visibleIntersections };
   }, [roads, toLocal, widthOf]);
 
   const walkers = useMemo(() => Array.from({ length: WALKERS }, (_, i) => ({
@@ -86,6 +239,7 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
   const vehicles = useMemo(() => Array.from({ length: VEHICLES }, (_, i) => ({
     path: 0, s: 0, dir: i % 2 ? 1 : -1, speed: 0, cruise: 3.6 + hash01(i * 6.3) * 2.8,
     type: VEHICLE_TYPES[i % VEHICLE_TYPES.length], slot: VEHICLE_TYPES.slice(0, i).filter((type) => type === VEHICLE_TYPES[i % VEHICLE_TYPES.length]).length,
+    length: [2.1, 2.0, 4.1, 4.2, 3.0, 6.1, 8.0, 4.6, 3.2][VEHICLE_TYPES[i % VEHICLE_TYPES.length]],
   })), []);
   const dogs = useMemo(() => Array.from({ length: DOGS }, (_, i) => ({
     x: plaza[0] + (hash01(i * 3.3) - 0.5) * 30, z: plaza[1] + (hash01(i * 8.9) - 0.5) * 30,
@@ -157,6 +311,13 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
   const pigWingRef = useRef<THREE.InstancedMesh>(null);
   const pigBeakRef = useRef<THREE.InstancedMesh>(null);
   const flyRef = useRef<THREE.InstancedMesh>(null);
+
+  const nearbyIntersections = useMemo(() => {
+    const [px, pz] = playerLocalRef.current;
+    return intersections.map((junction) => ({ junction, distance: Math.hypot(junction.x - px, junction.z - pz) }))
+      .filter(({ distance }) => distance < 150).sort((a, b) => a.distance - b.distance).slice(0, 8)
+      .map(({ junction }) => junction);
+  }, [intersections]);
 
   const legGeo = useMemo(() => { const g = new THREE.BoxGeometry(0.13, 0.78, 0.15); g.translate(0, -0.39, 0); return g; }, []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -242,43 +403,87 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
     if (legRef.current) legRef.current.instanceMatrix.needsUpdate = true;
     if (armRef.current) armRef.current.instanceMatrix.needsUpdate = true;
 
-    // Traffic
+    // Traffic follows smoothed centerlines. A car-following gap and a signal
+    // stop line provide gradual queues instead of vehicle-to-vehicle snapping.
     vehicles.forEach((v, i) => {
-      const path = paths[v.path % paths.length];
-      const ahead = pointAt(path, THREE.MathUtils.clamp(v.s + v.dir * Math.min(8, path.total * 0.1), 4, path.total - 4));
-      const laneSide = v.dir > 0 ? -1 : 1; // left-hand traffic in the local x/z plane
-      const lane = path.width / 4 * 0.9;
-      const lookX = ahead.x + (-ahead.dz) * lane * laneSide;
-      const lookZ = ahead.z + ahead.dx * lane * laneSide;
-      const toPlayer = Math.hypot(lookX - playerLocal[0], lookZ - playerLocal[1]);
+      let path = paths[v.path % paths.length];
+      let at = pointAt(path, v.s);
+      const laneSide = v.dir > 0 ? -1 : 1; // Nepal drives on the left.
+      const lane = Math.min(path.width * 0.23, 1.55);
+      let x = at.x - at.dz * lane * laneSide;
+      let z = at.z + at.dx * lane * laneSide;
+
+      // Find a leader in the same direction and lane. Use centerline distance
+      // for curved roads, so a bend cannot make a neighboring car look ahead.
+      let leaderGap = Infinity, leaderSpeed = v.cruise;
+      for (let j = 0; j < vehicles.length; j++) {
+        if (j === i) continue;
+        const other = vehicles[j];
+        if (other.path !== v.path || other.dir !== v.dir) continue;
+        const gap = (other.s - v.s) * v.dir - (other.length + v.length) * 0.5;
+        if (gap <= 0 || gap >= leaderGap) continue;
+        const otherAt = pointAt(path, other.s);
+        const side = Math.abs((otherAt.x - at.x) * -at.dz + (otherAt.z - at.z) * at.dx);
+        if (side < 2.7) { leaderGap = gap; leaderSpeed = other.speed; }
+      }
+
+      let signalGap = Infinity;
+      const junction = v.dir > 0 ? path.endJunction : path.startJunction;
+      const endpointDistance = v.dir > 0 ? path.total - v.s : v.s;
+      if (junction && endpointDistance > 0) {
+        const signalTime = (t + junction.phase) % 32;
+        const mustStop = signalTime >= 18;
+        if (mustStop) signalGap = Math.max(0, endpointDistance - 5.2 - v.length * 0.5);
+      }
+
+      const obstacleGap = Math.min(leaderGap, signalGap);
+      let targetSpeed = v.cruise;
+      if (obstacleGap < 100) {
+        const closing = Math.max(0, v.speed - (leaderGap <= signalGap ? leaderSpeed : 0));
+        const desiredGap = 2.4 + v.length * 0.5 + v.speed * 0.78 + (v.speed * closing) / 6.3;
+        targetSpeed *= THREE.MathUtils.clamp((obstacleGap - 0.35) / Math.max(1, desiredGap), 0, 1);
+      }
+      v.speed = THREE.MathUtils.damp(v.speed, targetSpeed, targetSpeed < v.speed ? 3.8 : 1.25, dt);
+      v.s += v.speed * v.dir * dt;
+
+      // At a mapped way endpoint, pick the connected road that continues most
+      // naturally. This carries traffic through turns and curved junctions.
+      const reachedEnd = v.dir > 0 && v.s >= path.total - 3.4;
+      const reachedStart = v.dir < 0 && v.s <= 3.4;
+      if (reachedEnd || reachedStart) {
+        const links = reachedEnd ? path.endLinks : path.startLinks;
+        const incoming = pointAt(path, reachedEnd ? path.total : 0);
+        const ix = incoming.dx * v.dir, iz = incoming.dz * v.dir;
+        const candidates = links.filter((link) => link.pathIndex !== v.path || links.length === 1);
+        let best: EndpointLink | null = null, bestScore = -Infinity;
+        for (const link of candidates) {
+          const next = paths[link.pathIndex];
+          const out = pointAt(next, link.atStart ? 0 : next.total);
+          const ox = out.dx * (link.atStart ? 1 : -1), oz = out.dz * (link.atStart ? 1 : -1);
+          const score = ix * ox + iz * oz + hash01(i * 17 + link.pathIndex) * 0.15;
+          if (score > bestScore) { bestScore = score; best = link; }
+        }
+        if (best && bestScore > -0.4) {
+          v.path = best.pathIndex;
+          path = paths[v.path];
+          v.dir = best.atStart ? 1 : -1;
+          v.s = best.atStart ? 4.2 : path.total - 4.2;
+        } else {
+          v.s = reachedEnd ? path.total - 4.2 : 4.2;
+          v.dir *= -1;
+        }
+      }
+
+      at = pointAt(path, v.s);
+      x = at.x - at.dz * lane * (v.dir > 0 ? -1 : 1);
+      z = at.z + at.dx * lane * (v.dir > 0 ? -1 : 1);
+      const toPlayer = Math.hypot(x - playerLocal[0], z - playerLocal[1]);
       if (toPlayer > ACTIVE_RADIUS) {
         lifeRef.current.traffic[i].x = 1e9; lifeRef.current.traffic[i].z = 1e9;
         const mesh = vehicleRefs.current[v.type];
         if (mesh) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); mesh.setMatrixAt(v.slot, D.matrix); }
-        v.s += v.speed * v.dir * dt;
-        if (v.s > path.total - 6) { v.s = 6; v.dir = -1; }
-        if (v.s < 6) { v.s = path.total - 6; v.dir = 1; }
         return;
       }
-      let blocked = false;
-      const directionX = ahead.dx * v.dir, directionZ = ahead.dz * v.dir;
-      for (let j = 0; j < vehicles.length; j++) {
-        if (j === i) continue;
-        const other = lifeRef.current.traffic[j];
-        if (other.x > 1e8) continue;
-        const ox = other.x - lookX, oz = other.z - lookZ;
-        const forwardGap = ox * directionX + oz * directionZ;
-        const sideGap = Math.abs(ox * directionZ - oz * directionX);
-        if (forwardGap > 0 && forwardGap < 7 && sideGap < 2.8) { blocked = true; break; }
-      }
-      v.speed = THREE.MathUtils.damp(v.speed, blocked ? 0 : v.cruise, blocked ? 5 : 1.5, dt);
-      v.s += v.speed * v.dir * dt;
-      if (v.s > path.total - 6) { v.s = path.total - 6; v.dir = -1; }
-      if (v.s < 6) { v.s = 6; v.dir = 1; }
-      const at = pointAt(path, v.s);
-      const nx = -at.dz, nz = at.dx;
-      // Nepal drives on the left; laneSide places the vehicle on its left side.
-      const x = at.x + nx * lane * laneSide, z = at.z + nz * lane * laneSide;
       const yaw = Math.atan2(at.dx * v.dir, at.dz * v.dir);
       const gy = groundY(x, z);
       lifeRef.current.traffic[i].x = x; lifeRef.current.traffic[i].z = z;
@@ -457,6 +662,12 @@ export default function Life({ roads, toLocal, groundY, widthOf, plaza, lifeRef 
   if (!paths.length) return null;
   return (
     <group>
+      {nearbyIntersections.map((junction) => <group key={`junction-${junction.key}`}>
+        <TrafficSignal junction={junction} groundY={groundY} />
+        <CrosswalkMarking junction={junction} groundY={groundY} />
+        <CrossingWalker junction={junction} side={0} groundY={groundY} />
+        <CrossingWalker junction={junction} side={1} groundY={groundY} />
+      </group>)}
       {im(bodyRef, WALKERS, <><capsuleGeometry args={[0.21, 0.72, 3, 8]} /><meshStandardMaterial roughness={0.92} /></>, true)}
       {im(headRef, WALKERS, <><sphereGeometry args={[0.165, 10, 8]} /><meshStandardMaterial roughness={0.85} /></>)}
       <instancedMesh ref={legRef} args={[undefined, undefined, WALKERS * 2]} geometry={legGeo} count={WALKERS * 2} frustumCulled={false}>

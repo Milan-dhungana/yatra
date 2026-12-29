@@ -52,6 +52,21 @@ const cycle = (color: string, scooter = false) => scooter ? [
   box(0.08, 0.07, 1.1, color, 0, 0.65), box(0.5, 0.05, 0.05, '#333333', 0, 1.05, 0.45),
   box(0.06, 0.65, 0.06, color, 0, 0.7, 0.5), ...rider(1.25, -0.2),
 ];
+const rickshaw = (color: string, canopy: string) => [
+  // Three-wheel chassis, driver nose and open passenger cabin make the local
+  // tempo legible even at the chase camera's normal distance.
+  wheel(0.34, 0, 0.92, 0.12), ...wheels(0.36, 0.62, -0.58),
+  box(1.12, 0.16, 1.65, '#252a27', 0, 0.54, -0.12),
+  box(1.12, 0.72, 0.94, color, 0, 1.0, 0.54),
+  box(1.22, 0.12, 1.18, canopy, 0, 1.83, -0.58),
+  box(0.08, 1.1, 0.08, '#34312b', -0.55, 1.26, -1.02),
+  box(0.08, 1.1, 0.08, '#34312b', 0.55, 1.26, -1.02),
+  box(1.08, 0.48, 0.08, GLASS, 0, 1.36, 1.01),
+  box(0.84, 0.08, 0.08, '#333333', 0, 1.2, 1.02),
+  box(0.52, 0.14, 0.34, '#332a25', 0, 0.92, -0.56),
+  ...rider(1.13, 0.38),
+  ...lights(0.4, 0.76, 1.03, -1.03),
+];
 
 const partsByType: Array<THREE.BufferGeometry[]> = [
   [wheel(0.34, 0, 0.7, 0.14), wheel(0.34, 0, -0.7, 0.14), box(0.3, 0.35, 1.1, '#981a19', 0, 0.65), box(0.34, 0.25, 0.45, '#c0c0c0', 0, 0.9, 0.25), box(0.8, 0.06, 0.06, '#333333', 0, 1.15, 0.55), ...rider(1.3, -0.2)],
@@ -62,6 +77,7 @@ const partsByType: Array<THREE.BufferGeometry[]> = [
   bus('#e8e8e8', 4.8, 1.6),
   bus('#16834c', 7.2, 2.0),
   [box(1.8, 0.75, 3.9, '#526a42', 0, 0.85), box(1.7, 0.7, 2.3, '#526a42', 0, 1.55, -0.6), box(1.4, 0.38, 1.8, GLASS, 0, 1.6, -0.6), box(0.7, 0.7, 0.2, '#151515', 0, 1.1, -2.05), ...wheels(0.42, 0.92, 1.3, -1.3), ...lights(0.65, 0.95, 1.97, -1.97)],
+  rickshaw('#17834c', '#d5a834'),
 ];
 
 export const trafficGeometries = partsByType.map((parts) => {
