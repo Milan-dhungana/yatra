@@ -1,0 +1,1177 @@
+{
+ "motorcycle_red": {
+  "file": "models/two_wheeler/motorcycle_red.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.83,
+   1.76,
+   2.05
+  ],
+  "center": [
+   0.0,
+   0.88,
+   0.02
+  ],
+  "triangles": 1728,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "motorcycle_ridehail": {
+  "file": "models/two_wheeler/motorcycle_ridehail.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.83,
+   1.76,
+   2.05
+  ],
+  "center": [
+   0.0,
+   0.88,
+   0.02
+  ],
+  "triangles": 2128,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "motorcycle_parked": {
+  "file": "models/two_wheeler/motorcycle_parked.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.83,
+   1.26,
+   2.05
+  ],
+  "center": [
+   0.0,
+   0.63,
+   0.02
+  ],
+  "triangles": 1328,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "scooter_white": {
+  "file": "models/two_wheeler/scooter_white.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.76,
+   1.78,
+   1.74
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.03
+  ],
+  "triangles": 1424,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "scooter_red": {
+  "file": "models/two_wheeler/scooter_red.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.76,
+   1.3,
+   1.74
+  ],
+  "center": [
+   0.0,
+   0.65,
+   0.03
+  ],
+  "triangles": 1024,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "car_hatchback": {
+  "file": "models/car/car_hatchback.glb",
+  "category": "car",
+  "size_m": [
+   1.96,
+   1.55,
+   3.88
+  ],
+  "center": [
+   0.0,
+   0.7,
+   0.0
+  ],
+  "triangles": 1344,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "car_sedan": {
+  "file": "models/car/car_sedan.glb",
+  "category": "car",
+  "size_m": [
+   2.08,
+   1.55,
+   4.58
+  ],
+  "center": [
+   0.0,
+   0.7,
+   0.0
+  ],
+  "triangles": 1344,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "car_compact_ev_suv": {
+  "file": "models/car/car_compact_ev_suv.glb",
+  "category": "car",
+  "size_m": [
+   2.14,
+   1.69,
+   4.43
+  ],
+  "center": [
+   0.0,
+   0.78,
+   0.0
+  ],
+  "triangles": 1356,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "jeep_4x4": {
+  "file": "models/car/jeep_4x4.glb",
+  "category": "car",
+  "size_m": [
+   2.21,
+   2.08,
+   4.76
+  ],
+  "center": [
+   0.0,
+   0.97,
+   -0.09
+  ],
+  "triangles": 1520,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "jeep_hill_green": {
+  "file": "models/car/jeep_hill_green.glb",
+  "category": "car",
+  "size_m": [
+   2.21,
+   2.08,
+   4.76
+  ],
+  "center": [
+   0.0,
+   0.97,
+   -0.09
+  ],
+  "triangles": 1520,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "taxi": {
+  "file": "models/public/taxi.glb",
+  "category": "public",
+  "size_m": [
+   1.86,
+   1.72,
+   3.63
+  ],
+  "center": [
+   0.0,
+   0.79,
+   0.0
+  ],
+  "triangles": 1356,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "bus_city_green": {
+  "file": "models/bus/bus_city_green.glb",
+  "category": "bus",
+  "size_m": [
+   2.92,
+   3.13,
+   9.19
+  ],
+  "center": [
+   0.0,
+   1.48,
+   0.0
+  ],
+  "triangles": 1882,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "bus_local_blue": {
+  "file": "models/bus/bus_local_blue.glb",
+  "category": "bus",
+  "size_m": [
+   2.77,
+   2.93,
+   7.39
+  ],
+  "center": [
+   0.0,
+   1.38,
+   0.0
+  ],
+  "triangles": 1928,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "bus_tourist_coach": {
+  "file": "models/bus/bus_tourist_coach.glb",
+  "category": "bus",
+  "size_m": [
+   2.97,
+   3.78,
+   10.19
+  ],
+  "center": [
+   0.0,
+   1.81,
+   0.0
+  ],
+  "triangles": 1580,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "microbus": {
+  "file": "models/public/microbus.glb",
+  "category": "public",
+  "size_m": [
+   2.27,
+   2.23,
+   4.89
+  ],
+  "center": [
+   0.0,
+   1.03,
+   0.0
+  ],
+  "triangles": 1388,
+  "wheels": [
+   "wheel_fl",
+   "wheel_fr",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "safa_tempo": {
+  "file": "models/public/safa_tempo.glb",
+  "category": "public",
+  "size_m": [
+   1.53,
+   1.91,
+   2.8
+  ],
+  "center": [
+   0.0,
+   0.96,
+   -0.03
+  ],
+  "triangles": 1656,
+  "wheels": [
+   "wheel_front",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "bicycle": {
+  "file": "models/two_wheeler/bicycle.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.54,
+   1.01,
+   1.76
+  ],
+  "center": [
+   0.0,
+   0.51,
+   0.02
+  ],
+  "triangles": 992,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "bicycle_with_rider": {
+  "file": "models/two_wheeler/bicycle_with_rider.glb",
+  "category": "two_wheeler",
+  "size_m": [
+   0.64,
+   1.77,
+   1.76
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.02
+  ],
+  "triangles": 1392,
+  "wheels": [
+   "wheel_front",
+   "wheel_rear"
+  ],
+  "animations": []
+ },
+ "cycle_rickshaw": {
+  "file": "models/public/cycle_rickshaw.glb",
+  "category": "public",
+  "size_m": [
+   1.2,
+   1.94,
+   2.4
+  ],
+  "center": [
+   0.0,
+   0.98,
+   0.2
+  ],
+  "triangles": 1912,
+  "wheels": [
+   "wheel_front",
+   "wheel_rl",
+   "wheel_rr"
+  ],
+  "animations": []
+ },
+ "house_newari_3floor": {
+  "file": "models/building/house_newari_3floor.glb",
+  "category": "building",
+  "size_m": [
+   6.5,
+   9.11,
+   6.03
+  ],
+  "center": [
+   0.0,
+   4.56,
+   0.01
+  ],
+  "triangles": 4900,
+  "wheels": [],
+  "animations": []
+ },
+ "house_newari_shop": {
+  "file": "models/building/house_newari_shop.glb",
+  "category": "building",
+  "size_m": [
+   7.0,
+   9.11,
+   6.15
+  ],
+  "center": [
+   0.0,
+   4.56,
+   0.07
+  ],
+  "triangles": 3540,
+  "wheels": [],
+  "animations": []
+ },
+ "house_newari_tall": {
+  "file": "models/building/house_newari_tall.glb",
+  "category": "building",
+  "size_m": [
+   5.2,
+   11.61,
+   6.03
+  ],
+  "center": [
+   0.0,
+   5.81,
+   0.01
+  ],
+  "triangles": 4900,
+  "wheels": [],
+  "animations": []
+ },
+ "house_modern_yellow": {
+  "file": "models/building/house_modern_yellow.glb",
+  "category": "building",
+  "size_m": [
+   5.64,
+   11.01,
+   5.97
+  ],
+  "center": [
+   0.0,
+   5.5,
+   0.42
+  ],
+  "triangles": 2360,
+  "wheels": [],
+  "animations": []
+ },
+ "house_modern_pink": {
+  "file": "models/building/house_modern_pink.glb",
+  "category": "building",
+  "size_m": [
+   5.14,
+   13.81,
+   5.97
+  ],
+  "center": [
+   0.0,
+   6.9,
+   0.42
+  ],
+  "triangles": 3966,
+  "wheels": [],
+  "animations": []
+ },
+ "house_modern_teal": {
+  "file": "models/building/house_modern_teal.glb",
+  "category": "building",
+  "size_m": [
+   6.14,
+   11.01,
+   5.97
+  ],
+  "center": [
+   0.0,
+   5.5,
+   0.42
+  ],
+  "triangles": 3270,
+  "wheels": [],
+  "animations": []
+ },
+ "house_modern_white": {
+  "file": "models/building/house_modern_white.glb",
+  "category": "building",
+  "size_m": [
+   6.14,
+   8.21,
+   5.97
+  ],
+  "center": [
+   0.0,
+   4.1,
+   0.42
+  ],
+  "triangles": 1496,
+  "wheels": [],
+  "animations": []
+ },
+ "temple_pagoda": {
+  "file": "models/landmark/temple_pagoda.glb",
+  "category": "landmark",
+  "size_m": [
+   7.0,
+   8.4,
+   7.55
+  ],
+  "center": [
+   0.0,
+   4.2,
+   0.27
+  ],
+  "triangles": 1260,
+  "wheels": [],
+  "animations": []
+ },
+ "stupa": {
+  "file": "models/landmark/stupa.glb",
+  "category": "landmark",
+  "size_m": [
+   6.12,
+   6.31,
+   6.12
+  ],
+  "center": [
+   0.0,
+   3.15,
+   0.0
+  ],
+  "triangles": 2524,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_pipal_chautari": {
+  "file": "models/tree/tree_pipal_chautari.glb",
+  "category": "tree",
+  "size_m": [
+   5.84,
+   7.13,
+   5.51
+  ],
+  "center": [
+   -0.26,
+   3.57,
+   0.27
+  ],
+  "triangles": 3384,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_broadleaf": {
+  "file": "models/tree/tree_broadleaf.glb",
+  "category": "tree",
+  "size_m": [
+   3.11,
+   4.89,
+   3.85
+  ],
+  "center": [
+   0.1,
+   2.45,
+   0.06
+  ],
+  "triangles": 1968,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_jacaranda": {
+  "file": "models/tree/tree_jacaranda.glb",
+  "category": "tree",
+  "size_m": [
+   4.34,
+   5.38,
+   4.17
+  ],
+  "center": [
+   0.13,
+   2.69,
+   0.19
+  ],
+  "triangles": 2544,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_small": {
+  "file": "models/tree/tree_small.glb",
+  "category": "tree",
+  "size_m": [
+   2.07,
+   3.02,
+   1.76
+  ],
+  "center": [
+   0.13,
+   1.51,
+   0.01
+  ],
+  "triangles": 1200,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_pine": {
+  "file": "models/tree/tree_pine.glb",
+  "category": "tree",
+  "size_m": [
+   2.85,
+   5.4,
+   3.0
+  ],
+  "center": [
+   0.0,
+   2.7,
+   0.0
+  ],
+  "triangles": 208,
+  "wheels": [],
+  "animations": []
+ },
+ "tree_bamboo": {
+  "file": "models/tree/tree_bamboo.glb",
+  "category": "tree",
+  "size_m": [
+   2.86,
+   4.57,
+   2.99
+  ],
+  "center": [
+   0.12,
+   2.28,
+   0.05
+  ],
+  "triangles": 4096,
+  "wheels": [],
+  "animations": []
+ },
+ "pole_tangled_wires": {
+  "file": "models/prop/pole_tangled_wires.glb",
+  "category": "prop",
+  "size_m": [
+   1.3,
+   7.0,
+   8.0
+  ],
+  "center": [
+   0.0,
+   3.5,
+   -0.0
+  ],
+  "triangles": 436,
+  "wheels": [],
+  "animations": []
+ },
+ "prayer_flags": {
+  "file": "models/prop/prayer_flags.glb",
+  "category": "prop",
+  "size_m": [
+   8.12,
+   4.01,
+   0.12
+  ],
+  "center": [
+   0.0,
+   2.0,
+   0.0
+  ],
+  "triangles": 576,
+  "wheels": [],
+  "animations": []
+ },
+ "streetlight": {
+  "file": "models/prop/streetlight.glb",
+  "category": "prop",
+  "size_m": [
+   0.35,
+   4.38,
+   1.2
+  ],
+  "center": [
+   0.01,
+   2.19,
+   0.53
+  ],
+  "triangles": 184,
+  "wheels": [],
+  "animations": []
+ },
+ "fruit_cart": {
+  "file": "models/prop/fruit_cart.glb",
+  "category": "prop",
+  "size_m": [
+   2.0,
+   2.22,
+   1.32
+  ],
+  "center": [
+   0.0,
+   1.11,
+   0.06
+  ],
+  "triangles": 3920,
+  "wheels": [],
+  "animations": []
+ },
+ "tea_stall": {
+  "file": "models/prop/tea_stall.glb",
+  "category": "prop",
+  "size_m": [
+   2.8,
+   2.75,
+   2.2
+  ],
+  "center": [
+   0.0,
+   1.38,
+   0.15
+  ],
+  "triangles": 694,
+  "wheels": [],
+  "animations": []
+ },
+ "person_man_daura": {
+  "file": "models/person/person_man_daura.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.86,
+   0.42
+  ],
+  "center": [
+   0.0,
+   0.93,
+   0.0
+  ],
+  "triangles": 864,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_woman_sari": {
+  "file": "models/person/person_woman_sari.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.44
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.0
+  ],
+  "triangles": 976,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_woman_kurta": {
+  "file": "models/person/person_woman_kurta.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.44
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.0
+  ],
+  "triangles": 968,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_student": {
+  "file": "models/person/person_student.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.45
+  ],
+  "center": [
+   0.0,
+   0.89,
+   -0.06
+  ],
+  "triangles": 804,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_young_man": {
+  "file": "models/person/person_young_man.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.32
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.01
+  ],
+  "triangles": 792,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_hoodie": {
+  "file": "models/person/person_hoodie.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.82,
+   0.33
+  ],
+  "center": [
+   0.0,
+   0.91,
+   0.01
+  ],
+  "triangles": 832,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_elder": {
+  "file": "models/person/person_elder.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.86,
+   0.42
+  ],
+  "center": [
+   0.0,
+   0.93,
+   0.0
+  ],
+  "triangles": 864,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_porter_doko": {
+  "file": "models/person/person_porter_doko.glb",
+  "category": "person",
+  "size_m": [
+   0.65,
+   1.86,
+   0.9
+  ],
+  "center": [
+   0.0,
+   0.93,
+   -0.29
+  ],
+  "triangles": 1656,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_monk": {
+  "file": "models/person/person_monk.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.44
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.0
+  ],
+  "triangles": 848,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_traffic_police": {
+  "file": "models/person/person_traffic_police.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.82,
+   0.33
+  ],
+  "center": [
+   0.0,
+   0.91,
+   0.01
+  ],
+  "triangles": 856,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_vendor_woman": {
+  "file": "models/person/person_vendor_woman.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.44
+  ],
+  "center": [
+   0.0,
+   0.89,
+   0.0
+  ],
+  "triangles": 976,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "person_office": {
+  "file": "models/person/person_office.glb",
+  "category": "person",
+  "size_m": [
+   0.63,
+   1.78,
+   0.45
+  ],
+  "center": [
+   0.0,
+   0.89,
+   -0.06
+  ],
+  "triangles": 804,
+  "wheels": [],
+  "animations": [
+   "idle",
+   "walk"
+  ]
+ },
+ "cow_white": {
+  "file": "models/animal/cow_white.glb",
+  "category": "animal",
+  "size_m": [
+   0.72,
+   1.7,
+   1.95
+  ],
+  "center": [
+   0.02,
+   0.85,
+   0.15
+  ],
+  "triangles": 1056,
+  "wheels": [],
+  "animations": [
+   "idle"
+  ]
+ },
+ "cow_brown": {
+  "file": "models/animal/cow_brown.glb",
+  "category": "animal",
+  "size_m": [
+   0.72,
+   1.7,
+   1.95
+  ],
+  "center": [
+   0.02,
+   0.85,
+   0.15
+  ],
+  "triangles": 1056,
+  "wheels": [],
+  "animations": [
+   "idle"
+  ]
+ },
+ "street_dog": {
+  "file": "models/animal/street_dog.glb",
+  "category": "animal",
+  "size_m": [
+   0.32,
+   0.75,
+   0.88
+  ],
+  "center": [
+   0.01,
+   0.37,
+   0.07
+  ],
+  "triangles": 920,
+  "wheels": [],
+  "animations": [
+   "idle"
+  ]
+ },
+ "pigeon_flock": {
+  "file": "models/animal/pigeon_flock.glb",
+  "category": "animal",
+  "size_m": [
+   3.29,
+   0.19,
+   3.27
+  ],
+  "center": [
+   -0.0,
+   0.15,
+   -0.13
+  ],
+  "triangles": 3696,
+  "wheels": [],
+  "animations": []
+ },
+ "dharahara_tower": {
+  "file": "models/landmark/dharahara_tower.glb",
+  "category": "landmark",
+  "size_m": [
+   6.4,
+   26.0,
+   6.4
+  ],
+  "center": [
+   0.0,
+   13.0,
+   0.0
+  ],
+  "triangles": 2160,
+  "wheels": [],
+  "animations": []
+ },
+ "welcome_gate": {
+  "file": "models/landmark/welcome_gate.glb",
+  "category": "landmark",
+  "size_m": [
+   12.6,
+   8.6,
+   2.6
+  ],
+  "center": [
+   0.0,
+   4.3,
+   0.0
+  ],
+  "triangles": 4950,
+  "wheels": [],
+  "animations": []
+ },
+ "dhunge_dhara": {
+  "file": "models/landmark/dhunge_dhara.glb",
+  "category": "landmark",
+  "size_m": [
+   4.2,
+   2.02,
+   3.08
+  ],
+  "center": [
+   0.0,
+   1.01,
+   -0.04
+  ],
+  "triangles": 496,
+  "wheels": [],
+  "animations": []
+ },
+ "road_straight": {
+  "file": "models/ground/road_straight.glb",
+  "category": "ground",
+  "size_m": [
+   12.0,
+   0.28,
+   8.0
+  ],
+  "center": [
+   0.0,
+   0.03,
+   0.0
+  ],
+  "triangles": 468,
+  "wheels": [],
+  "animations": []
+ },
+ "road_zebra": {
+  "file": "models/ground/road_zebra.glb",
+  "category": "ground",
+  "size_m": [
+   12.0,
+   0.28,
+   8.0
+  ],
+  "center": [
+   0.0,
+   0.03,
+   0.0
+  ],
+  "triangles": 552,
+  "wheels": [],
+  "animations": []
+ },
+ "brick_plaza": {
+  "file": "models/ground/brick_plaza.glb",
+  "category": "ground",
+  "size_m": [
+   8.0,
+   0.11,
+   8.0
+  ],
+  "center": [
+   0.0,
+   -0.06,
+   0.0
+  ],
+  "triangles": 1572,
+  "wheels": [],
+  "animations": []
+ },
+ "backdrop_hills_himalaya": {
+  "file": "models/backdrop/backdrop_hills_himalaya.glb",
+  "category": "backdrop",
+  "size_m": [
+   928.15,
+   136.42,
+   933.34
+  ],
+  "center": [
+   -6.13,
+   68.21,
+   0.75
+  ],
+  "triangles": 2368,
+  "wheels": [],
+  "animations": []
+ }
+}

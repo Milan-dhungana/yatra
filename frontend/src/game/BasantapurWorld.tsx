@@ -2133,13 +2133,14 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     const groundY = surfaceAt(p.x, p.z);
     if (root.current) {
       // Keep the bike level (slope pitching overshot and buried the wheels on
-      // slopes) and ride a few cm above the sampled surface so the tyres
-      // never sink into the ribbon/terrain on convex ground.
+      // slopes). The Y is set so the wheel bottoms coincide with the
+      // sampled surface (road ribbon lift included).
       pitchRef.current = THREE.MathUtils.damp(pitchRef.current, 0, 10, dt);
       root.current.rotation.order = 'YXZ';
-      // BikeModel aligns its local wheel bottom to +2 cm; keep the scene root
-      // just above the sampled surface so tyres stay visible without floating.
-      root.current.position.set(p.x, groundY + 0.01, p.z);
+      // BikeModel's group is offset +2 cm so its local wheel bottom sits at
+      // +0.02 in the group's space; place the scene root so the wheel bottoms
+      // coincide with the sampled surface (road ribbon lift included).
+      root.current.position.set(p.x, groundY - 0.02, p.z);
       root.current.rotation.y = Math.PI - p.heading;
       root.current.rotation.x = 0;
     }
