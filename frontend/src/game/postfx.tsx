@@ -1,15 +1,11 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { addAfterEffect, useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import * as THREE from 'three';
-
-// ---------------------------------------------------------------------------
-// Custom ShaderPass boilerplate (full screen quad).
-// ---------------------------------------------------------------------------
 
 const fullscreenVertexShader = /* glsl */ `
 	varying vec2 vUv;
@@ -19,42 +15,49 @@ const fullscreenVertexShader = /* glsl */ `
 	}
 `;
 
-// ---------------------------------------------------------------------------
-// Color grading pass.
-// Applies exposure, contrast, saturation and a per-channel color shift.
-// ---------------------------------------------------------------------------
-
+// Exposure, contrast, saturation and a gentle warm/cool shift.
+// All defaults are neutral: exposure = contrast = saturation = 1, shift = 0.
 const colorGradingFragmentShader = /* glsl */ `
 	uniform sampler2D tDiffuse;
 	uniform float exposure;
 	uniform float contrast;
 	uniform float saturation;
 	uniform vec3 colorShift;
+	uniform float vignette;
 	varying vec2 vUv;
 
 	void main() {
 		vec4 col = texture2D( tDiffuse, vUv );
-		vec3 v = col.rgb;
+		vec3 v = max( col.rgb * exposure, vec3( 0.0 ) );
+		v = ( v - vec3( 0.5 ) ) * contrast + vec3( 0.5 );
+		float luma = dot( v, vec3( 0.2126, 0.7152, 0.0722 ) );
+		v = mix( vec3( luma ), v, saturation );
+		v = max( v + colorShift, vec3( 0.0 ) );
+		// Subtle optical lens vignette for photographic depth.
+		vec2 q = vUv - vec2( 0.5 );
+		float r2 = dot( q, q );
+		v *= 1.0 - vignette * smoothstep( 0.24, 0.78, r2 );
+		gl_FragColor = vec4( v, col.a );
+	}
+`;
 
-		// Exposure: simple brightness scaling.
-		v *= exposure;
+// Screen-space warm atmospheric haze around the projected sun position.
+// Additive and subtle; never darkens the scene.
+const sunGlowFragmentShader = /* glsl */ `
+	uniform sampler2D tDiffuse;
+	uniform vec2 sunUv;
+	uniform vec3 sunTint;
+	uniform float sunGlow;
+	varying vec2 vUv;
 
-		// Contrast around mid gray (0.5). contrast = 1 leaves the image unchanged.
-		vec3 contrastAdjusted = (v - vec3( 0.5 )) * contrast + vec3( 0.5 );
-		v = mix( v, contrastAdjusted, 1.0 );
-
-		// Saturation: 1 leaves the image unchanged, >1 increases saturation, <1 desaturates.
-		float average = ( v.r + v.g + v.b ) / 3.0;
-		if ( saturation > 0.0 ) {
-			v += ( average - v ) * ( 1.0 - 1.0 / ( 1.001 - saturation ) );
-		} else {
-			v += ( average - v ) * ( -saturation );
-		}
-
-		// Final color shift (warm/cool tint).
-		v += colorShift;
-
-		gl_FragColor = vec4( v, 1.0 );
+	void main() {
+		vec4 col = texture2D( tDiffuse, vUv );
+		vec2 delta = vUv - sunUv;
+		delta.x *= 1.5; // wide screen aspect compensation
+		float d = length( delta );
+		float halo = exp( -d * d * 14.0 ) * 0.55 + exp( -d * d * 3.5 ) * 0.45;
+		col.rgb += sunTint * halo * sunGlow;
+		gl_FragColor = col;
 	}
 `;
 
@@ -67,6 +70,7 @@ class ColorGradingPass extends ShaderPass {
 				contrast: { value: 1.0 },
 				saturation: { value: 1.0 },
 				colorShift: { value: new THREE.Vector3( 0, 0, 0 ) },
+				vignette: { value: 0.14 },
 			},
 			vertexShader: fullscreenVertexShader,
 			fragmentShader: colorGradingFragmentShader,
@@ -74,139 +78,196 @@ class ColorGradingPass extends ShaderPass {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Volumetric light pass (approximation).
-// Darkens the image away from a fixed view-space light direction,
-// which reads as light shafts/volumes cast by the directional light.
-// ---------------------------------------------------------------------------
-
-const volumetricLightFragmentShader = /* glsl */ `
+// Robust Contrast-Adaptive Sharpening (RCAS-style 5-tap pass, anti-ringing).
+// Inspired by AMD FidelityFX FSR RCAS (MIT).
+const rcasFragmentShader = /* glsl */ `
 	uniform sampler2D tDiffuse;
-	uniform float lightAngle;
+	uniform vec2 texelSize;
+	uniform float strength;
 	varying vec2 vUv;
 
 	void main() {
-		vec4 col = texture2D( tDiffuse, vUv );
-		vec2 uv = ( vUv - vec2( 0.5 ) ) * 2.0;
-		float angle = atan( uv.y, uv.x );
-		float diff = abs( angle - lightAngle );
-		float vol = 1.0 - exp( -0.5 * diff * diff * 6.0 );
-		col.rgb *= vol;
-		gl_FragColor = col;
+		vec3 e = texture2D( tDiffuse, vUv ).rgb;
+		if ( strength <= 0.001 ) {
+			gl_FragColor = vec4( e, 1.0 );
+			return;
+		}
+		vec3 b = texture2D( tDiffuse, vUv + vec2( 0.0, -texelSize.y ) ).rgb;
+		vec3 d = texture2D( tDiffuse, vUv + vec2( -texelSize.x, 0.0 ) ).rgb;
+		vec3 f = texture2D( tDiffuse, vUv + vec2( texelSize.x, 0.0 ) ).rgb;
+		vec3 h = texture2D( tDiffuse, vUv + vec2( 0.0, texelSize.y ) ).rgb;
+
+		float bL = dot( b, vec3( 0.299, 0.587, 0.114 ) );
+		float dL = dot( d, vec3( 0.299, 0.587, 0.114 ) );
+		float eL = dot( e, vec3( 0.299, 0.587, 0.114 ) );
+		float fL = dot( f, vec3( 0.299, 0.587, 0.114 ) );
+		float hL = dot( h, vec3( 0.299, 0.587, 0.114 ) );
+
+		float mnL = min( min( bL, dL ), min( fL, min( hL, eL ) ) );
+		float mxL = max( max( bL, dL ), max( fL, max( hL, eL ) ) );
+
+		float ceiling = max( 1.0, mxL );
+		float hitMin = mnL / max( 4.0 * mxL, 1e-4 );
+		float hitMax = ( ceiling - mxL ) / min( 4.0 * ( mnL - ceiling ), -1e-4 );
+		float lobe = max( -hitMin, hitMax );
+		float w = clamp( max( -0.18, lobe ) * strength, -0.18, 0.0 );
+
+		vec3 sharpened = ( b * w + d * w + f * w + h * w + e ) / ( 1.0 + 4.0 * w );
+		vec3 mn = min( min( b, d ), min( f, min( h, e ) ) );
+		vec3 mx = max( max( b, d ), max( f, max( h, e ) ) );
+		gl_FragColor = vec4( clamp( sharpened, mn, mx ), 1.0 );
 	}
 `;
 
-class VolumetricLightPass extends ShaderPass {
+class RcasSharpenPass extends ShaderPass {
 	constructor() {
 		super({
 			uniforms: {
 				tDiffuse: { value: null },
-				lightAngle: { value: 0 },
+				texelSize: { value: new THREE.Vector2( 1 / 1280, 1 / 720 ) },
+				strength: { value: 0.25 },
 			},
 			vertexShader: fullscreenVertexShader,
-			fragmentShader: volumetricLightFragmentShader,
+			fragmentShader: rcasFragmentShader,
 		});
 	}
 }
 
-// ---------------------------------------------------------------------------
-// PostFX: wraps the scene content in a three EffectComposer chain:
-// RenderPass -> UnrealBloomPass (emissive bloom) -> VolumetricLightPass
-// -> ColorGradingPass -> OutputPass.
-// ---------------------------------------------------------------------------
+class SunGlowPass extends ShaderPass {
+	constructor() {
+		super({
+			uniforms: {
+				tDiffuse: { value: null },
+				sunUv: { value: new THREE.Vector2( 0.5, 0.5 ) },
+				sunTint: { value: new THREE.Color( '#ffdfa5' ) },
+				sunGlow: { value: 0.0 },
+			},
+			vertexShader: fullscreenVertexShader,
+			fragmentShader: sunGlowFragmentShader,
+		});
+	}
+}
 
 export type PostFxParams = {
-	/** UnrealBloomPass strength. */
+	/** UnrealBloomPass strength (0 disables visible bloom). */
 	bloomStrength?: number;
-	/** UnrealBloomPass radius. */
+	/** UnrealBloomPass radius (0..1). */
 	bloomRadius?: number;
-	/** Color grading exposure multiplier. */
+	/** UnrealBloomPass luminance threshold. */
+	bloomThreshold?: number;
+	/** Color grading exposure multiplier (1 = unchanged). */
 	exposure?: number;
 	/** Color grading contrast multiplier (1 = unchanged). */
 	contrast?: number;
-	/** Color grading saturation (-1..1, 1 = unchanged). */
+	/** Color grading saturation multiplier (1 = unchanged, 0 = greyscale). */
 	saturation?: number;
-	/** Color grading per-channel shift (vec3). */
+	/** Color grading per-channel additive shift. */
 	colorShift?: THREE.Vector3;
-	/** Volumetric light direction in view space, in radians. */
-	volumetricLightAngle?: number;
+	/** Additive atmospheric sun halo intensity (0 disables). */
+	sunGlow?: number;
+	/** Sun glow tint. */
+	sunTint?: string;
+	/** World-space sun direction or position used to project the halo. */
+	sunPosition?: THREE.Vector3;
+	/** RCAS-style adaptive sharpening strength (0 disables, ~0.25 default). */
+	sharpen?: number;
 };
 
-const DEFAULT_PARAMS: Required<Pick<PostFxParams, 'bloomStrength' | 'bloomRadius' | 'exposure' | 'contrast' | 'saturation' | 'volumetricLightAngle'>> & { colorShift: THREE.Vector3 } = {
-	bloomStrength: 0.35,
-	bloomRadius: 0.6,
+const DEFAULT_PARAMS = {
+	bloomStrength: 0.28,
+	bloomRadius: 0.55,
+	bloomThreshold: 0.82,
 	exposure: 1.0,
-	contrast: 1.0,
-	saturation: 1.0,
-	volumetricLightAngle: 0,
-	colorShift: new THREE.Vector3( 0, 0, 0 ),
+	contrast: 1.02,
+	saturation: 1.06,
+	sunGlow: 0.14,
+	sunTint: '#ffdfa5',
+	sharpen: 0.25,
 };
 
-export function PostFX({ children, params }: { children: ReactNode; params?: PostFxParams }) {
+const ZERO_SHIFT = new THREE.Vector3(0, 0, 0);
+
+/**
+ * Takes over R3F's render loop (priority 1) and renders the scene once through
+ * an EffectComposer chain: RenderPass -> UnrealBloomPass -> SunGlowPass
+ * -> ColorGradingPass -> OutputPass.
+ */
+export function PostFX({ children, params }: { children?: ReactNode; params?: PostFxParams }) {
 	const gl = useThree((state) => state.gl);
 	const scene = useThree((state) => state.scene);
 	const camera = useThree((state) => state.camera);
 	const size = useThree((state) => state.size);
 
-	const paramsRef = useRef<PostFxParams>({ ...DEFAULT_PARAMS });
+	const paramsRef = useRef<PostFxParams>({});
 	paramsRef.current = params ?? {};
 
-	const bloomRef = useRef<UnrealBloomPass | null>(null);
-	const volumetricRef = useRef<VolumetricLightPass | null>(null);
-	const gradingRef = useRef<ColorGradingPass | null>(null);
-
-	const composer = useMemo(() => {
+	const { composer, bloom, glow, grading, rcas } = useMemo(() => {
 		const composer = new EffectComposer(gl);
 		composer.addPass(new RenderPass(scene, camera));
 		const bloom = new UnrealBloomPass(
-			paramsRef.current.bloomStrength ?? DEFAULT_PARAMS.bloomStrength,
-			paramsRef.current.bloomRadius ?? DEFAULT_PARAMS.bloomRadius,
+			new THREE.Vector2(size.width, size.height),
+			DEFAULT_PARAMS.bloomStrength,
+			DEFAULT_PARAMS.bloomRadius,
+			DEFAULT_PARAMS.bloomThreshold,
 		);
-		composer.addPass(bloom);
-		const volumetric = new VolumetricLightPass();
-		composer.addPass(volumetric);
+		const glow = new SunGlowPass();
 		const grading = new ColorGradingPass();
+		const rcas = new RcasSharpenPass();
+		composer.addPass(bloom);
+		composer.addPass(glow);
 		composer.addPass(grading);
+		composer.addPass(rcas);
 		composer.addPass(new OutputPass());
-		bloomRef.current = bloom;
-		volumetricRef.current = volumetric;
-		gradingRef.current = grading;
-		return composer;
+		return { composer, bloom, glow, grading, rcas };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [gl, scene, camera]);
 
-	// Render the composer chain after R3F's own frame render so the
-	// composited output (bloom, volumetric light, color grading) is
-	// the one visible on screen.
 	useEffect(() => {
-		const after = () => {
-			composer.render();
-		};
-		addAfterEffect(after);
-	}, [composer]);
-
-	// Keep the composer buffers in sync with the canvas size.
-	useEffect(() => {
+		composer.setPixelRatio(gl.getPixelRatio());
 		composer.setSize(size.width, size.height);
-	}, [composer, size.width, size.height]);
+		const dpr = gl.getPixelRatio();
+		rcas.uniforms.texelSize.value.set(1 / Math.max(1, size.width * dpr), 1 / Math.max(1, size.height * dpr));
+	}, [composer, gl, rcas, size.width, size.height]);
 
-	// Push parameter changes into the passes.
+	useEffect(() => () => {
+		composer.dispose();
+		bloom.dispose();
+		glow.dispose();
+		grading.dispose();
+		rcas.dispose();
+	}, [composer, bloom, glow, grading, rcas]);
+
+	const sunWorld = useRef(new THREE.Vector3());
 	useFrame(() => {
 		const p = paramsRef.current;
-		if (bloomRef.current) {
-			bloomRef.current.uniforms.strength.value = p.bloomStrength ?? DEFAULT_PARAMS.bloomStrength;
-			bloomRef.current.uniforms.radius.value = p.bloomRadius ?? DEFAULT_PARAMS.bloomRadius;
+		bloom.strength = p.bloomStrength ?? DEFAULT_PARAMS.bloomStrength;
+		bloom.radius = p.bloomRadius ?? DEFAULT_PARAMS.bloomRadius;
+		bloom.threshold = p.bloomThreshold ?? DEFAULT_PARAMS.bloomThreshold;
+
+		grading.uniforms.exposure.value = p.exposure ?? DEFAULT_PARAMS.exposure;
+		grading.uniforms.contrast.value = p.contrast ?? DEFAULT_PARAMS.contrast;
+		grading.uniforms.saturation.value = p.saturation ?? DEFAULT_PARAMS.saturation;
+		grading.uniforms.colorShift.value.copy(p.colorShift ?? ZERO_SHIFT);
+		rcas.uniforms.strength.value = p.sharpen ?? DEFAULT_PARAMS.sharpen;
+
+		const glowAmount = p.sunGlow ?? DEFAULT_PARAMS.sunGlow;
+		glow.uniforms.sunGlow.value = glowAmount;
+		glow.uniforms.sunTint.value.set(p.sunTint ?? DEFAULT_PARAMS.sunTint);
+		if (glowAmount > 0 && p.sunPosition) {
+			// Project the sun into screen UV space; fade out when behind the camera.
+			sunWorld.current.copy(p.sunPosition).normalize().multiplyScalar(500).add(camera.position);
+			sunWorld.current.project(camera);
+			const visible = sunWorld.current.z < 1 ? 1 : 0;
+			glow.uniforms.sunUv.value.set(
+				(sunWorld.current.x + 1) * 0.5,
+				(sunWorld.current.y + 1) * 0.5,
+			);
+			glow.uniforms.sunGlow.value = glowAmount * visible;
+		} else {
+			glow.uniforms.sunUv.value.set(0.5, 1.1);
 		}
-		if (volumetricRef.current) {
-			volumetricRef.current.uniforms.lightAngle.value = p.volumetricLightAngle ?? DEFAULT_PARAMS.volumetricLightAngle;
-		}
-		if (gradingRef.current) {
-			gradingRef.current.uniforms.exposure.value = p.exposure ?? DEFAULT_PARAMS.exposure;
-			gradingRef.current.uniforms.contrast.value = p.contrast ?? DEFAULT_PARAMS.contrast;
-			gradingRef.current.uniforms.saturation.value = p.saturation ?? DEFAULT_PARAMS.saturation;
-			gradingRef.current.uniforms.colorShift.value = p.colorShift ?? DEFAULT_PARAMS.colorShift;
-		}
-	});
+		composer.render();
+	}, 1);
 
 	return <>{children}</>;
 }

@@ -154,7 +154,9 @@ export default function WorldMapPanel({ cityId, playerPosition, destinationId, o
       map.fitBounds(bounds, { padding: { top: 105, right: 105, bottom: 105, left: 405 }, maxZoom: 14.8, duration: 700 });
     };
     const straightDistance = distanceMetres(from, to);
-    void fetch(`https://router.project-osrm.org/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=false`)
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+    void fetch(`https://router.project-osrm.org/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson&steps=false`, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error('Road route unavailable');
         return response.json();
@@ -165,8 +167,9 @@ export default function WorldMapPanel({ cityId, playerPosition, destinationId, o
         if (coordinates?.length) showRoute(coordinates, route.distance, route.duration);
         else showRoute([from, to], straightDistance, straightDistance / 5.5);
       })
-      .catch(() => showRoute([from, to], straightDistance, straightDistance / 5.5));
-    return () => { cancelled = true; };
+      .catch(() => showRoute([from, to], straightDistance, straightDistance / 5.5))
+      .finally(() => window.clearTimeout(timeoutId));
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timeoutId); };
   }, [focusedId, playerPosition[0], playerPosition[1], ready, selected.coordinates]);
 
   const centerOnPlace = (coordinates: Coordinates) => mapRef.current?.flyTo({ center: coordinates, zoom: 15.1, duration: 700 });

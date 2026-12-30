@@ -35,8 +35,8 @@ const OPEN_MAP_FALLBACK = {
 const WIDE_CAMERA = { pitch: 54, zoom: 16.5 };
 const CLOSE_CAMERA = { pitch: 64, zoom: 17.8 };
 
-function rideCamera(camera: 'first' | 'follow') {
-  return camera === 'first' ? CLOSE_CAMERA : WIDE_CAMERA;
+function rideCamera(camera: 'first' | 'follow' | 'cockpit') {
+  return camera === 'follow' ? WIDE_CAMERA : CLOSE_CAMERA;
 }
 
 function bikeElement() {

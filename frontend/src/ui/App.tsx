@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
-import { setVirtual, installInput, useGame, type TimeOfDay } from '../game/state';
-import { CITIES, getCity, getCityLocations, getLocation } from '../game/locations';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { gameEvents, setVirtual, installInput, useGame, type PhotoFilter, type RiderStyle, type TimeOfDay, type Weather } from '../game/state';
+import { CITIES, getCity, getCityLocations, getLocation, LOCATIONS } from '../game/locations';
 import MapExperience from '../game/MapExperience';
 import { engineSoundStart, setEngineMuted } from '../game/engineSound';
-import WorldMapPanel from './WorldMapPanel';
+import type { BikeVariant } from '../game/yatraAssets';
+
+const WorldMapPanel = lazy(() => import('./WorldMapPanel'));
 
 function ControlButton({ label, action, children }: { label: string; action: 'forward' | 'back' | 'left' | 'right' | 'boost' | 'wheelie' | 'brake'; children: string }) {
   return <button
@@ -68,7 +70,21 @@ export default function App() {
   const [started, setStarted] = useState(true);
   const [mapReady, setMapReady] = useState(false);
   const camera = useGame((s) => s.camera);
+  const riderStyle = useGame((s) => s.riderStyle);
+  const onFoot = useGame((s) => s.onFoot);
+  const canMountBike = useGame((s) => s.canMountBike);
   const timeOfDay = useGame((s) => s.timeOfDay);
+  const autoTimeCycle = useGame((s) => s.autoTimeCycle);
+  const weather = useGame((s) => s.weather);
+  const bikeVariant = useGame((s) => s.bikeVariant);
+  const photoMode = useGame((s) => s.photoMode);
+  const photoFocal = useGame((s) => s.photoFocal);
+  const photoFilter = useGame((s) => s.photoFilter);
+  const discoveredLandmarks = useGame((s) => s.discoveredLandmarks);
+  const discoveryToast = useGame((s) => s.discoveryToast);
+  const clearDiscoveryToast = useGame((s) => s.clearDiscoveryToast);
+  const xp = useGame((s) => s.xp);
+  const interactionPrompt = useGame((s) => s.interactionPrompt);
   const destinationId = useGame((s) => s.destinationId);
   const cityId = useGame((s) => s.cityId);
   const paused = useGame((s) => s.paused);
@@ -87,14 +103,41 @@ export default function App() {
   const deliveryTimeLeft = useGame((s) => s.deliveryTimeLeft);
   const deliveryScore = useGame((s) => s.deliveryScore);
   const deliveryCompleted = useGame((s) => s.deliveryCompleted);
+  const startOrder = useGame((s) => s.startOrder);
   const setDeliveryIdle = useGame((s) => s.setDeliveryIdle);
   const [soundOn, setSoundOn] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showDelivery, setShowDelivery] = useState(false);
+  const [pauseTab, setPauseTab] = useState<'main' | 'yatra' | 'credits'>('main');
   const setCamera = useGame((s) => s.setCamera);
+  const setRiderStyle = useGame((s) => s.setRiderStyle);
+  const cycleCamera = useGame((s) => s.cycleCamera);
   const setTimeOfDay = useGame((s) => s.setTimeOfDay);
+  const setAutoTimeCycle = useGame((s) => s.setAutoTimeCycle);
+  const setWeather = useGame((s) => s.setWeather);
+  const setBikeVariant = useGame((s) => s.setBikeVariant);
+  const setPhotoMode = useGame((s) => s.setPhotoMode);
+  const setPhotoFocal = useGame((s) => s.setPhotoFocal);
+  const setPhotoFilter = useGame((s) => s.setPhotoFilter);
   const setDestination = useGame((s) => s.setDestination);
   const setCity = useGame((s) => s.setCity);
   const setPaused = useGame((s) => s.setPaused);
+
+  useEffect(() => {
+    if (!discoveryToast) return;
+    const t = window.setTimeout(() => clearDiscoveryToast(), 4200);
+    return () => window.clearTimeout(t);
+  }, [discoveryToast, clearDiscoveryToast]);
+
+  const cameraLabel = camera === 'follow' ? 'Chase' : camera === 'first' ? '1st-Person' : 'Cockpit';
+  const photoFilterCss: Record<PhotoFilter, string> = {
+    none: 'none',
+    warm: 'sepia(0.24) saturate(1.18) brightness(1.04)',
+    noir: 'grayscale(1) contrast(1.22)',
+    vintage: 'sepia(0.45) contrast(0.92) brightness(0.98)',
+    vivid: 'saturate(1.38) contrast(1.1)',
+  };
   const destination = getLocation(destinationId);
   const city = getCity(cityId);
   const cityDestinations = getCityLocations(cityId);
@@ -102,7 +145,7 @@ export default function App() {
   const immersiveRide = isKathmanduWorld && started;
   const onMapReady = useCallback(() => setMapReady(true), []);
   const distanceToDestination = Math.round(distanceMetres(playerPosition, destination.coordinates));
-  const etaMinutes = Math.max(1, Math.round(distanceToDestination / 1000 / Math.max(speed, 22) * 60));
+  void distanceToDestination;
 
   useEffect(() => installInput(), []);
   useEffect(() => {
@@ -118,6 +161,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [immersiveRide, setPaused]);
 
+  useEffect(() => {
+    if (!paused) setPauseTab('main');
+  }, [paused]);
+
+  const totalPlaces = LOCATIONS.filter((l) => l.city === cityId).length;
+  const discoveredInCity = LOCATIONS.filter((l) => l.city === cityId && discoveredLandmarks.includes(l.id));
+  const bikeChoices: { id: BikeVariant; label: string; tag?: string; tone: string }[] = [
+    { id: 'classic', label: 'Classic', tone: 'linear-gradient(145deg,#5a4636,#271f18)' },
+    { id: 'red', label: 'Red', tag: 'New', tone: 'linear-gradient(145deg,#7e2d24,#2e1613)' },
+    { id: 'ridehail', label: 'Ridehail', tag: 'New', tone: 'linear-gradient(145deg,#2e5847,#172822)' },
+    { id: 'scooter', label: 'Scooter', tone: 'linear-gradient(145deg,#566473,#232b34)' },
+  ];
+
   const kickStart = () => {
     if (!mapReady) return;
     engineSoundStart();
@@ -127,7 +183,7 @@ export default function App() {
 
   const selectTime = (value: TimeOfDay) => setTimeOfDay(value);
 
-  return <main className={isKathmanduWorld ? 'experience basantapur-mode' : 'experience'}>
+  return <main className={isKathmanduWorld ? 'experience basantapur-mode' : 'experience'} style={photoMode && photoFilter !== 'none' ? { filter: photoFilterCss[photoFilter] } : undefined}>
     <MapExperience started={started} cityId={cityId} destinationId={destinationId} onMapReady={onMapReady} />
 
     {!started ? <>
@@ -177,18 +233,71 @@ export default function App() {
         <div className="launch-footer-note"><span /> BUILT FOR THE OPEN ROAD</div>
       </footer>
     </> : <>
-      <header className="topbar">
+      <header className="topbar" style={photoMode ? { display: 'none' } : undefined}>
         <button className="back-to-title" onClick={() => { setStarted(false); setPaused(false); }} aria-label="Back to ride setup">← <span>YATRA</span></button>
         <div className="location"><span className="live-dot" /> <span>{destination.name.toUpperCase()}</span><b>·</b><span>{city.name.toUpperCase()}</span></div>
         <div className="game-actions">
-          {immersiveRide && <select className="game-action landmark-select" aria-label="Choose Kathmandu landmark" value={destinationId} onChange={(e) => setDestination(e.target.value)}>
-            {cityDestinations.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}
-          </select>}
-          {immersiveRide && <button className="game-action" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}>View</button>}
-          {immersiveRide && <button className="game-action map-open-button" onClick={() => { setMapOpen(true); setPaused(true); }}>Map <kbd>M</kbd></button>}
+          {immersiveRide && <button className="game-action" onClick={() => cycleCamera()}>View</button>}
+          {immersiveRide && <button className="game-action" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen}>{menuOpen ? 'Close' : 'Menu'}</button>}
           <button className="icon-button pause-button" onClick={() => setPaused(!paused)} aria-label={paused ? 'Resume' : 'Pause'}>{immersiveRide ? paused ? 'Resume' : 'Pause' : paused ? '▶' : 'Ⅱ'}</button>
         </div>
       </header>
+      {immersiveRide && !photoMode && menuOpen && (
+        <aside
+          aria-label="Ride options menu"
+          style={{ position: 'fixed', top: '58px', right: '16px', zIndex: 12, width: '248px', display: 'grid', gap: '8px', padding: '12px', borderRadius: '10px', background: 'rgba(20,22,24,.9)', border: '1px solid rgba(255,255,255,.16)', backdropFilter: 'blur(12px)', color: '#f3ebdc', fontSize: '12px', boxShadow: '0 14px 36px rgba(0,0,0,.4)' }}
+        >
+          <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7, letterSpacing: '.08em' }}>LANDMARK</span>
+            <select className="game-action" style={{ width: '100%' }} aria-label="Choose Kathmandu landmark" value={destinationId} onChange={(e) => { setDestination(e.target.value); setMenuOpen(false); }}>
+              {cityDestinations.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}
+            </select>
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>BIKE</span>
+              <select className="game-action" value={bikeVariant} onChange={(e) => setBikeVariant(e.target.value as BikeVariant)}>
+                <option value="classic">Classic</option>
+                <option value="red">Red Bike</option>
+                <option value="ridehail">Ridehail</option>
+                <option value="scooter">Scooter</option>
+              </select>
+            </label>
+            <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>WEATHER</span>
+              <select className="game-action" value={weather} onChange={(e) => setWeather(e.target.value as Weather)}>
+                <option value="clear">Clear</option>
+                <option value="haze">Haze</option>
+                <option value="rain">Rain</option>
+                <option value="fog">Fog</option>
+              </select>
+            </label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>LIGHTING</span>
+              <select className="game-action" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+                <option value="morning">Morning</option>
+                <option value="golden">Golden</option>
+                <option value="dusk">Dusk</option>
+              </select>
+            </label>
+            <button className="game-action" style={{ alignSelf: 'end' }} onClick={() => setAutoTimeCycle(!autoTimeCycle)}>{autoTimeCycle ? 'Cycle: On' : 'Cycle: Off'}</button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <button className="game-action" onClick={() => { cycleCamera(); }}>{cameraLabel}</button>
+            <button className="game-action" disabled={onFoot && !canMountBike} onClick={() => { gameEvents.dismountToggle = true; setMenuOpen(false); }}>{onFoot ? 'Mount (E)' : 'Walk (E)'}</button>
+            <button className="game-action" onClick={() => { setPhotoMode(true); setMenuOpen(false); }}>Photo (P)</button>
+            <button className="game-action" onClick={() => {
+              const next = !showDelivery;
+              setShowDelivery(next);
+              if (next && deliveryPhase === 'idle') {
+                startOrder(0, [85.30843, 27.7041], 'Kathmandu Durbar Square', 'Steamed momos ×8');
+              } else if (!next) {
+                setDeliveryIdle();
+              }
+            }}>{showDelivery ? 'Hide Job' : 'Delivery'}</button>
+          </div>
+          <button className="game-action" onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? 'Sound: On' : 'Sound: Muted'}</button>
+          <div style={{ fontSize: '10px', opacity: 0.75, textAlign: 'center', paddingTop: '2px' }}>{discoveredLandmarks.length} found · {xp} XP · {deliveryCompleted} delivered</div>
+        </aside>
+      )}
       {!immersiveRide && <section className="left-rail real-navigation" aria-label="Road navigation">
         <div className="status-card"><span className="eyebrow">FREE RIDE · {city.name.toUpperCase()}</span><strong>{destination.name}</strong><span className="subtle">{routeStatus === 'ready' ? `${formatDistance(routeDistance)} route guide` : routeStatus === 'loading' ? 'Route guide loading…' : 'Explore the real map'}</span><span className="progress-label">{speed} KM/H <b>{routeStatus === 'ready' ? 'ROUTE GUIDE' : 'FREE RIDE'}</b></span></div>
         <div className="map-destination-list"><span className="map-label">{city.name.toUpperCase()} · DESTINATIONS</span>{cityDestinations.map((place) => <button key={place.id} className={destinationId === place.id ? 'map-destination active' : 'map-destination'} onClick={() => setDestination(place.id)}>{place.name}<span>↗</span></button>)}</div>
@@ -202,28 +311,43 @@ export default function App() {
         <div className="mode-switch"><button className="selected" onClick={() => setStarted(false)}><span>↶</span> Setup</button></div>
         <button className="camera-switch" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}><span>◎</span><span><small>CHASE CAMERA</small><b>{camera === 'follow' ? 'Wide view' : 'Street view'}</b></span></button>
       </div>}
-      {immersiveRide && <>
-        <section className="world-help" aria-label="Driving controls" style={{ top: '18px', bottom: 'auto', width: 'auto', padding: '9px 16px', fontSize: '11px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
-          <span><b>W</b> throttle · <b>S</b> slow/reverse · <b>A</b><b>D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>C</b> camera · <b>M</b> map · <b>B</b> colliders</span>
+      {immersiveRide && !photoMode && <>
+        <section className="world-help" aria-label="Driving controls" style={{ top: 'auto', bottom: '18px', width: 'auto', maxWidth: 'min(560px, calc(100vw - 440px))', padding: '7px 14px', fontSize: '10.5px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
+          <span><b>W/S</b> move · <b>A/D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>H</b> horn · <b>E</b> {onFoot ? 'mount' : 'walk'} · <b>C</b> {cameraLabel} · <b>P</b> photo · <b>M</b> map</span>
         </section>
-        {isKathmanduWorld && <section className="delivery-card" aria-label="Food delivery order">
+        {interactionPrompt && <button
+          className="game-action"
+          style={{ position: 'fixed', bottom: '150px', left: '50%', transform: 'translateX(-50%)', zIndex: 6, background: 'rgba(20,19,18,.88)', borderColor: 'rgba(241,184,107,.8)', color: '#ffe8bd', fontWeight: 600 }}
+          onClick={() => { if (interactionPrompt.kind === 'mount') gameEvents.dismountToggle = true; else gameEvents.interactPulse = true; }}
+        >
+          <kbd>E</kbd> · {interactionPrompt.label}
+        </button>}
+        {discoveryToast && <div
+          role="status"
+          style={{ position: 'fixed', top: '160px', left: '50%', transform: 'translateX(-50%)', zIndex: 8, padding: '10px 18px', borderRadius: '10px', background: 'rgba(24,22,19,.92)', border: '1px solid rgba(241,184,107,.75)', color: '#fff2dc', textAlign: 'center', boxShadow: '0 8px 26px rgba(0,0,0,.4)' }}
+        >
+          <div style={{ fontSize: '10px', letterSpacing: '.14em', color: '#f1b86b', fontWeight: 700 }}>LANDMARK DISCOVERED · +{discoveryToast.xp} XP</div>
+          <div style={{ fontSize: '15px', fontWeight: 700 }}>{discoveryToast.name}</div>
+          <div style={{ fontSize: '11px', color: '#d7cdb9' }}>{discoveryToast.subtitle}</div>
+        </div>}
+        {isKathmanduWorld && showDelivery && <section className="delivery-card" style={{ left: '22px', top: '18px', transform: 'none', width: '320px' }} aria-label="Food delivery order">
           <div className="delivery-head">
             <span className="delivery-badge">{deliveryPhase === 'delivering' ? '🍜' : deliveryPhase === 'failed' ? '⌛' : '🛵'}</span>
             <div>
               <b>{deliveryPhase === 'toPickup' ? `Pick up: ${deliveryItem}` : deliveryPhase === 'delivering' ? `Deliver: ${deliveryItem}` : deliveryPhase === 'failed' ? 'Order expired' : 'Food delivery'}</b>
               <small>{deliveryPhase === 'failed' ? 'The food went cold…' : deliveryTarget ? `${deliveryPhase === 'toPickup' ? 'Go to' : 'Take to'} ${deliveryTargetLabel} · ${formatDistance(distanceMetres(playerPosition, deliveryTarget))}` : 'Start your shift in Basantapur'}</small>
             </div>
-            <button className="delivery-sound" aria-label={soundOn ? 'Mute all sound' : 'Unmute all sound'} title={soundOn ? 'Mute all sound' : 'Unmute all sound'} onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? '🔊' : '🔇'}</button>
+            <button className="delivery-sound" aria-label="Close delivery card" onClick={() => { setShowDelivery(false); setDeliveryIdle(); }}>×</button>
           </div>
           {deliveryPhase === 'delivering' && <div className="delivery-timer">
             <div className="delivery-timer-bar" style={{ width: `${Math.min(100, (deliveryTimeLeft / 180) * 100)}%`, background: deliveryTimeLeft < 15 ? '#e0483a' : '#e8a33a' }} />
             <span>{Math.floor(deliveryTimeLeft / 60)}:{String(deliveryTimeLeft % 60).padStart(2, '0')}</span>
           </div>}
           {deliveryPhase === 'failed' && <button className="delivery-next" onClick={() => setDeliveryIdle()}>Next order →</button>}
-          <div className="delivery-score"><span>Score <b>{deliveryScore}</b></span><span>{deliveryCompleted} delivered</span></div>
+          <div className="delivery-score"><span>Score <b>{deliveryScore}</b></span><span>{deliveryCompleted} delivered</span><span>{discoveredLandmarks.length} found · <b>{xp} XP</b></span></div>
         </section>}
         <section className="world-location-card">
-          <div className="world-minimap" aria-hidden="true">
+          <div className="world-minimap" aria-hidden="true" onClick={() => { setMapOpen(true); setPaused(true); }} style={{ cursor: 'pointer' }}>
             <svg viewBox="-170 -170 340 340" role="presentation">
               <path d="M-170 -170h340v340h-340z" className="map-fill" />
               <g transform={`rotate(${-heading})`}>
@@ -231,41 +355,245 @@ export default function App() {
               </g>
             </svg>
             <span className="world-map-player" style={{ left: 'calc(50% - 8px)', top: 'calc(50% - 10px)', fontSize: '16px' }}>▲</span>
-            <span style={{ position: 'absolute', top: '5px', left: '50%', transform: 'translateX(-50%)', color: '#f1b86b', fontSize: '10px', fontWeight: 700 }}>▲</span>
           </div>
           <div>
-            <span className="world-eyebrow">KATHMANDU VALLEY · LIVE MAP</span>
-            <h2>{destination.name}</h2>
-            <p>{destination.subtitle} · {formatDistance(distanceToDestination)} away</p>
+            <button className="game-action" style={{ marginBottom: '8px', background: 'rgba(246,239,224,.9)', color: '#1c1a17', fontWeight: 600, border: 'none', padding: '0 12px' }} onClick={() => { setMapOpen(true); setPaused(true); }}>
+              <kbd style={{ background: 'rgba(0,0,0,.1)', padding: '1px 5px', borderRadius: '3px', marginRight: '6px' }}>M</kbd>Where to?
+            </button>
+            <h2 style={{ margin: '2px 0 1px' }}>{destination.name}</h2>
+            <p>{destination.subtitle}, heading {dirToLabel(heading)}{onFoot ? ' · on foot' : ''}</p>
           </div>
         </section>
-        <div className="world-attribution">© OpenStreetMap contributors · ODbL · Copernicus DEM GLO-30</div>
+        <div className="world-speed" aria-live="polite">
+          <strong>{speed}</strong>
+          <span><b>{dirToLabel(heading)}</b>km/h</span>
+        </div>
+        <div className="world-attribution">© OpenStreetMap · ODbL · Copernicus DEM · Heights mostly estimated</div>
       </>}
-      {mapOpen && immersiveRide && <WorldMapPanel cityId={cityId} playerPosition={playerPosition} destinationId={destinationId} onClose={() => { setMapOpen(false); setPaused(false); }} onStartHere={(id) => { setDestination(id); setMapOpen(false); setPaused(false); }} />}
-      <div className="mobile-controls" aria-label="Touch driving controls">
+      {immersiveRide && photoMode && <div
+        role="toolbar"
+        aria-label="Photo mode controls"
+        style={{ position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', zIndex: 10, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', background: 'rgba(18,17,15,.88)', border: '1px solid rgba(241,184,107,.55)', color: '#f4ead9', fontSize: '12px' }}
+      >
+        <span><b>Photo Mode</b> · Drag to orbit · Scroll to zoom</span>
+        <select className="game-action" aria-label="Focal length" value={photoFocal} onChange={(e) => setPhotoFocal(Number(e.target.value))}>
+          <option value={28}>28° Tele</option>
+          <option value={45}>45° Standard</option>
+          <option value={65}>65° Wide</option>
+          <option value={80}>80° Ultra</option>
+        </select>
+        <select className="game-action" aria-label="Photo filter" value={photoFilter} onChange={(e) => setPhotoFilter(e.target.value as PhotoFilter)}>
+          <option value="none">Natural</option>
+          <option value="warm">Warm</option>
+          <option value="vivid">Vivid</option>
+          <option value="vintage">Vintage</option>
+          <option value="noir">Noir</option>
+        </select>
+        <select className="game-action" aria-label="Lighting preset" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+          <option value="morning">Morning</option>
+          <option value="golden">Golden</option>
+          <option value="dusk">Dusk</option>
+        </select>
+        <button className="game-action" style={{ background: '#c97a2b', color: '#fff', fontWeight: 700 }} onClick={() => gameEvents.capturePhoto?.(photoFilter)}>Capture PNG</button>
+        <button className="game-action" onClick={() => setPhotoMode(false)}>Exit <kbd>P</kbd></button>
+      </div>}
+      {mapOpen && immersiveRide && <Suspense fallback={<div className="world-loading">LOADING MAP…</div>}><WorldMapPanel cityId={cityId} playerPosition={playerPosition} destinationId={destinationId} onClose={() => { setMapOpen(false); setPaused(false); }} onStartHere={(id) => { setDestination(id); setMapOpen(false); setPaused(false); }} /></Suspense>}
+      {!photoMode && <div className="mobile-controls" aria-label="Touch driving controls">
         <div className="steer-controls"><ControlButton label="Steer left" action="left">‹</ControlButton><ControlButton label="Steer right" action="right">›</ControlButton></div>
         <div className="drive-controls"><ControlButton label="Brake" action="brake">−</ControlButton><ControlButton label="Boost" action="boost">⇧</ControlButton><ControlButton label="Wheelie" action="wheelie">↑</ControlButton><ControlButton label="Throttle" action="forward">＋</ControlButton></div>
-      </div>
-      {paused && <div className="pause-overlay"><div className="pause-panel"><span className="eyebrow">YATRA {city.name.toUpperCase()}</span><h1>Take a breath.</h1><p>Your road journey is waiting.</p><button className="resume-button" onClick={() => setPaused(false)}>Continue riding <span>→</span></button><button className="text-button" onClick={() => setStarted(false)}>Choose another destination</button></div></div>}
-      <div className="build-tag"><span /> KATHMANDU VALLEY MAP <b>·</b> {destination.name.toUpperCase()}</div>
-    </>}
-        {immersiveRide && <div className="hud-overlay">
-      <div className="compass-rose" style={{ position: 'fixed', left: '22px', top: '22px', zIndex: 4, width: '112px', height: '112px', borderRadius: '50%', background: 'rgba(20,28,28,.78)', border: '2px solid rgba(226,182,130,.55)', boxShadow: '0 6px 24px rgba(0,0,0,.3)' }} aria-label="Compass heading">
-        <div style={{ position: 'absolute', inset: 0, transform: `rotate(${-heading}deg)`, transition: 'transform 0.15s linear' }}>
-          <div className="label n" style={{ top: '6px', left: '50%', right: 'auto', bottom: 'auto', transform: `translateX(-50%) rotate(${heading}deg)`, background: 'none', color: '#f0b56c', fontWeight: 800 }}>N</div>
-          <div className="label e" style={{ top: '50%', right: '8px', left: 'auto', bottom: 'auto', transform: `translateY(-50%) rotate(${heading}deg)`, background: 'none' }}>E</div>
-          <div className="label s" style={{ bottom: '6px', left: '50%', top: 'auto', right: 'auto', transform: `translateX(-50%) rotate(${heading}deg)`, background: 'none' }}>S</div>
-          <div className="label w" style={{ left: '8px', top: '50%', right: 'auto', bottom: 'auto', transform: `translateY(-50%) rotate(${heading}deg)`, background: 'none' }}>W</div>
+      </div>}
+      {paused && (
+        <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game paused" onClick={() => setPaused(false)}>
+          <div className="yatra-pause-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="yp-head">
+              <h2>Paused</h2>
+              <span className="yp-sub">{city.name} · {destination.name}</span>
+            </div>
+
+            {pauseTab === 'main' && (
+              <>
+                <button className="yp-keep-btn" onClick={() => setPaused(false)}>Keep riding</button>
+
+                <div className="yp-actions">
+                  {immersiveRide && (
+                    <button className="yp-row-btn" onClick={() => setMapOpen(true)}>
+                      <span>Map: where to?</span>
+                      <kbd>M</kbd>
+                    </button>
+                  )}
+                  <button
+                    className="yp-row-btn"
+                    onClick={() => {
+                      setShowDelivery(true);
+                      if (deliveryPhase === 'idle') {
+                        startOrder(0, [85.30843, 27.7041], 'Kathmandu Durbar Square', 'Steamed momos ×8');
+                      }
+                      setPaused(false);
+                    }}
+                  >
+                    <span>Missions · <span className="yp-dev">मिसन</span></span>
+                    {deliveryCompleted > 0 && <small>{deliveryCompleted} done</small>}
+                  </button>
+                  {immersiveRide && (
+                    <button className="yp-row-btn" onClick={() => { setPhotoMode(true); setPaused(false); }}>
+                      <span>Photo mode</span>
+                      <kbd>P</kbd>
+                    </button>
+                  )}
+                  <button className="yp-row-btn yp-stat-row" onClick={() => setPauseTab('yatra')}>
+                    <span>Places found</span>
+                    <em className="yp-gold">{discoveredInCity.length} of {totalPlaces}</em>
+                  </button>
+                  <button className="yp-row-btn" onClick={() => setPauseTab('yatra')}>
+                    <span>My Yatra</span>
+                    <small>{xp} XP</small>
+                  </button>
+                  <button className="yp-row-btn" onClick={() => setPauseTab('credits')}>
+                    <span>About &amp; Credits</span>
+                  </button>
+                  <button className="yp-row-btn" onClick={() => { setPaused(false); setStarted(false); }}>
+                    <span>Exit game</span>
+                  </button>
+                </div>
+
+                <div className="yp-section">
+                  <h3>City</h3>
+                  <div className="yp-card-grid yp-cols-2">
+                    {CITIES.map((item) => (
+                      <button
+                        key={item.id}
+                        className={cityId === item.id ? 'yp-pick-card active' : 'yp-pick-card'}
+                        aria-pressed={cityId === item.id}
+                        style={{ background: item.id === 'kathmandu' ? 'linear-gradient(155deg,#874b32,#2f1f18)' : 'linear-gradient(155deg,#356672,#192c34)' }}
+                        onClick={() => { setCity(item.id); setPaused(false); }}
+                      >
+                        <span className="yp-pick-glyph">{item.id === 'kathmandu' ? '🛕' : '🛶'}</span>
+                        <span className="yp-pick-meta">
+                          <b>{item.name}</b>
+                          {item.id === 'pokhara' && <small>live 3D map</small>}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="yp-section">
+                  <h3>Rider</h3>
+                  <div className="yp-card-grid yp-cols-2">
+                    {([
+                      { id: 'he' as RiderStyle, label: 'He rides', bg: 'linear-gradient(155deg,#4e4b34,#222119)', emoji: '🧑' },
+                      { id: 'she' as RiderStyle, label: 'She rides', bg: 'linear-gradient(155deg,#8a3430,#2a1615)', emoji: '👩' },
+                    ]).map((r) => (
+                      <button
+                        key={r.id}
+                        className={riderStyle === r.id ? 'yp-pick-card active' : 'yp-pick-card'}
+                        aria-pressed={riderStyle === r.id}
+                        style={{ background: r.bg }}
+                        onClick={() => setRiderStyle(r.id)}
+                      >
+                        <span className="yp-pick-glyph">{r.emoji}</span>
+                        <span className="yp-pick-meta"><b>{r.label}</b></span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="yp-section">
+                  <h3>Motorcycle</h3>
+                  <div className="yp-card-grid yp-cols-4">
+                    {bikeChoices.map((b) => (
+                      <button
+                        key={b.id}
+                        className={bikeVariant === b.id ? 'yp-bike-card active' : 'yp-bike-card'}
+                        aria-pressed={bikeVariant === b.id}
+                        onClick={() => setBikeVariant(b.id)}
+                      >
+                        <div className="yp-bike-swatch" style={{ background: b.tone }}>
+                          {b.tag && <span className="yp-badge">{b.tag}</span>}
+                          <span>🏍</span>
+                        </div>
+                        <b>{b.label}</b>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="yp-section">
+                  <h3>View</h3>
+                  <div className="yp-view-seg" role="group" aria-label="Camera view">
+                    <button className={camera === 'first' ? 'active' : ''} aria-pressed={camera === 'first'} onClick={() => setCamera('first')}>Rider’s eyes</button>
+                    <button className={camera === 'follow' ? 'active' : ''} aria-pressed={camera === 'follow'} onClick={() => setCamera('follow')}>Behind the bike</button>
+                    <button className={camera === 'cockpit' ? 'active' : ''} aria-pressed={camera === 'cockpit'} onClick={() => setCamera('cockpit')}>Cockpit</button>
+                  </div>
+                </div>
+
+                <div className="yp-section">
+                  <h3>Atmosphere &amp; Sound</h3>
+                  <div className="yp-inline-controls">
+                    <select aria-label="Lighting" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+                      <option value="morning">Morning</option>
+                      <option value="golden">Golden hour</option>
+                      <option value="dusk">Dusk</option>
+                    </select>
+                    <select aria-label="Weather" value={weather} onChange={(e) => setWeather(e.target.value as Weather)}>
+                      <option value="clear">Clear</option>
+                      <option value="haze">Haze</option>
+                      <option value="rain">Rain</option>
+                      <option value="fog">Fog</option>
+                    </select>
+                    <button className={autoTimeCycle ? 'active' : ''} onClick={() => setAutoTimeCycle(!autoTimeCycle)}>{autoTimeCycle ? 'Cycle: On' : 'Cycle: Off'}</button>
+                    <button className={soundOn ? 'active' : ''} onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? 'Sound: On' : 'Muted'}</button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {pauseTab === 'yatra' && (
+              <div className="yp-subpanel">
+                <button className="yp-row-btn" onClick={() => setPauseTab('main')}>← Back to Pause</button>
+                <div className="yp-kpi-grid">
+                  <div><small>XP</small><b>{xp}</b></div>
+                  <div><small>FOUND</small><b>{discoveredInCity.length}/{totalPlaces}</b></div>
+                  <div><small>DELIVERED</small><b>{deliveryCompleted}</b></div>
+                  <div><small>DISTANCE</small><b>{odometerKm.toFixed(1)} km</b></div>
+                </div>
+                <h3>Landmarks in {city.name}</h3>
+                <ul className="yp-place-list">
+                  {LOCATIONS.filter((l) => l.city === cityId).map((place) => {
+                    const found = discoveredLandmarks.includes(place.id);
+                    return (
+                      <li key={place.id} className={found ? 'found' : ''}>
+                        <span>{found ? '✓' : '○'} {place.name}</span>
+                        <small>{place.subtitle}</small>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {pauseTab === 'credits' && (
+              <div className="yp-subpanel">
+                <button className="yp-row-btn" onClick={() => setPauseTab('main')}>← Back to Pause</button>
+                <h3>About &amp; Open Data Credits</h3>
+                <p className="yp-credit-copy">
+                  <b>Yatra Nepal</b> — Realistic Open-World Nepal Driving Simulator covering Kathmandu Valley and Pokhara.
+                </p>
+                <ul className="yp-credit-list">
+                  <li><b>Map &amp; Roads:</b> © OpenStreetMap contributors (ODbL 1.0)</li>
+                  <li><b>Terrain &amp; Skyline:</b> Copernicus DEM GLO-30 (© DLR / Airbus, EU/ESA)</li>
+                  <li><b>Routing &amp; 3D Tiles:</b> Maptoolkit community style &amp; OSRM demo (optional Mapbox)</li>
+                  <li><b>Rendering:</b> Three.js, React Three Fiber, Rapier, RCAS-style sharpening pass</li>
+                  <li><b>Typography:</b> Marcellus, Mukta, Tiro Devanagari Hindi (SIL OFL 1.1)</li>
+                  <li><b>3D Assets:</b> CC0 road motorcycle (3DAssets.dev) &amp; bundled Yatra GLB pack</li>
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
-        <div style={{ position: 'absolute', left: '50%', top: '50%', width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderBottom: '12px solid #f0b56c', transform: 'translate(-50%, -50%)' }} />
-      </div>
-      <div className="direction-badge" style={{ position: 'fixed', left: '22px', top: '142px', right: 'auto', zIndex: 4, background: 'rgba(20,28,28,.82)', padding: '5px 12px', fontSize: '11px', fontWeight: 700, letterSpacing: '.08em', color: '#f3e6cf' }}>
-        {dirToLabel(heading)} · {Math.round(heading)}°
-      </div>
-      <div className="eta-badge" style={{ position: 'fixed', left: '22px', top: '174px', bottom: 'auto', zIndex: 4, background: 'rgba(20,28,28,.82)', padding: '5px 12px', fontSize: '11px', color: '#d9e8dc' }}>
-        {formatDistance(distanceToDestination)} · ETA {etaMinutes} min
-      </div>
-      <Speedometer speed={speed} odometerKm={odometerKm} />
-    </div>}
+      )}
+      <div className="build-tag" style={photoMode ? { display: 'none' } : undefined}><span /> KATHMANDU VALLEY MAP <b>·</b> {destination.name.toUpperCase()}</div>
+    </>}
+        {immersiveRide && !photoMode && <div className="hud-overlay" aria-hidden="true" />}
 </main>;
 }

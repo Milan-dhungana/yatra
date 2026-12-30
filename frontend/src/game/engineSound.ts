@@ -14,8 +14,11 @@ let noiseGain: GainNode | null = null;
 let master: GainNode | null = null;
 let muted = false;
 type Bed = { panner: PannerNode; gain: GainNode; filter: BiquadFilterNode };
+let brakeGain: GainNode | null = null;
 let trafficBed: Bed | null = null;
 let crowdBed: Bed | null = null;
+let rainGain: GainNode | null = null;
+let listenerForward = { x: 0, z: -1 };
 let lastAmbientUpdate = 0;
 let nextHorn = 6;
 let nextBell = 12;
@@ -25,12 +28,25 @@ let nextBird = 1;
 type Point = { x: number; z: number };
 
 function setPan(panner: PannerNode, x: number, z: number) {
-  const px = x - (ctx?.listener.positionX.value ?? 0), pz = z - (ctx?.listener.positionZ.value ?? 0);
+  if (!ctx) return;
+  // Sync WebAudio listener position and orientation (approximates Three.js AudioListener for HRTF panning).
+  if (ctx.listener.positionX) {
+    ctx.listener.positionX.setTargetAtTime(0, ctx.currentTime, 0.05);
+    ctx.listener.positionY.setTargetAtTime(0, ctx.currentTime, 0.05);
+    ctx.listener.positionZ.setTargetAtTime(0, ctx.currentTime, 0.05);
+  }
+  const rx = x - (ctx.listener.positionX?.value ?? 0);
+  const rz = z - (ctx.listener.positionZ?.value ?? 0);
+  // Rotate world delta into camera-heading space so passing horns/bells pan authentically left/right.
+  const fx = listenerForward.x, fz = listenerForward.z;
+  const rightX = -fz, rightZ = fx;
+  const localX = rx * rightX + rz * rightZ;
+  const localZ = -(rx * fx + rz * fz);
   if (panner.positionX) {
-    panner.positionX.setTargetAtTime(px, ctx!.currentTime, 0.12);
-    panner.positionY.setTargetAtTime(0, ctx!.currentTime, 0.12);
-    panner.positionZ.setTargetAtTime(pz, ctx!.currentTime, 0.12);
-  } else panner.setPosition(px, 0, pz);
+    panner.positionX.setTargetAtTime(localX, ctx.currentTime, 0.1);
+    panner.positionY.setTargetAtTime(0, ctx.currentTime, 0.1);
+    panner.positionZ.setTargetAtTime(localZ, ctx.currentTime, 0.1);
+  } else panner.setPosition(localX, 0, localZ);
 }
 
 function makePanner() {
@@ -104,16 +120,32 @@ export function engineSoundStart() {
   noiseGain = ctx.createGain(); noiseGain.gain.value = 0;
   noise.connect(bp); bp.connect(noiseGain); noiseGain.connect(master);
   noise.start();
+  // Tyre scrub / brake sound band
+  const brakeNoise = ctx.createBufferSource();
+  brakeNoise.buffer = buf; brakeNoise.loop = true;
+  const brakeFilter = ctx.createBiquadFilter();
+  brakeFilter.type = 'bandpass'; brakeFilter.frequency.value = 1450; brakeFilter.Q.value = 3.2;
+  brakeGain = ctx.createGain(); brakeGain.gain.value = 0;
+  brakeNoise.connect(brakeFilter); brakeFilter.connect(brakeGain); brakeGain.connect(master);
+  brakeNoise.start();
   trafficBed = makeNoiseBed(95, 420);
   crowdBed = makeNoiseBed(450, 1450);
+  // Subtle monsoon rain ambience bed (enabled when weather === 'rain')
+  const rainNoise = ctx.createBufferSource();
+  rainNoise.buffer = buf; rainNoise.loop = true;
+  const rainFilter = ctx.createBiquadFilter();
+  rainFilter.type = 'bandpass'; rainFilter.frequency.value = 1800; rainFilter.Q.value = 0.4;
+  rainGain = ctx.createGain(); rainGain.gain.value = 0;
+  rainNoise.connect(rainFilter); rainFilter.connect(rainGain); rainGain.connect(master);
+  rainNoise.start();
   lastAmbientUpdate = 0;
   nextHorn = 5; nextBell = 11; nextDog = 3; nextBird = 1;
 }
 
-export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number, running: boolean, boost = false) {
+export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number, running: boolean, boost = false, braking = false) {
   if (!ctx || !osc || !osc2 || !filter) return;
   const t = ctx.currentTime;
-  const f = 38 + (rpm / 8000) * 150; // 1400rpm idle ~64Hz, redline ~188Hz
+  const f = 38 + (rpm / 8000) * 150;
   osc.frequency.setTargetAtTime(running ? f : 30, t, 0.06);
   osc2.frequency.setTargetAtTime(f / 2, t, 0.06);
   if (pulseOsc) pulseOsc.frequency.setTargetAtTime(running ? Math.max(7, rpm / 120) : 0.1, t, 0.08);
@@ -122,9 +154,41 @@ export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number
   if (gain && !muted) gain.gain.setTargetAtTime(running ? 0.1 + Math.abs(throttle) * 0.09 : 0.05, t, 0.1);
   if (intakeGain) intakeGain.gain.setTargetAtTime(running && boost ? 0.035 + Math.abs(throttle) * 0.025 : 0, t, 0.12);
   if (noiseGain) noiseGain.gain.setTargetAtTime(running ? Math.min(0.12, Math.abs(speedMs) * 0.004) : 0, t, 0.15);
+  if (brakeGain) {
+    const scrub = running && braking && Math.abs(speedMs) > 3.5 && !muted ? Math.min(0.06, Math.abs(speedMs) * 0.0042) : 0;
+    brakeGain.gain.setTargetAtTime(scrub, t, 0.06);
+  }
 }
 
-export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud') {
+export function engineSoundSetListener(forwardX: number, forwardZ: number) {
+  const len = Math.hypot(forwardX, forwardZ) || 1;
+  listenerForward = { x: forwardX / len, z: forwardZ / len };
+}
+
+export function engineSoundHorn() {
+  if (!ctx || !master || muted) return;
+  const t = ctx.currentTime;
+  for (const freq of [390, 495]) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.09, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 1600;
+    o.connect(lp); lp.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.38);
+  }
+}
+
+export function engineSoundRain(intensity: number) {
+  if (!ctx || !rainGain) return;
+  const target = muted ? 0 : Math.max(0, Math.min(1, intensity)) * 0.085;
+  rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.35);
+}
+
+export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud' | 'tea' | 'discover') {
   if (!ctx || muted) return;
   const t = ctx.currentTime;
   const tone = (freq: number, at: number, dur: number, type: OscillatorType = 'sine', vol = 0.18) => {
@@ -136,6 +200,8 @@ export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud') {
   if (kind === 'pickup') { tone(660, 0, 0.12); tone(880, 0.1, 0.18); }
   else if (kind === 'dropoff') { tone(523, 0, 0.12); tone(659, 0.09, 0.12); tone(784, 0.18, 0.25); }
   else if (kind === 'fail') { tone(220, 0, 0.25, 'triangle'); tone(165, 0.15, 0.3, 'triangle'); }
+  else if (kind === 'discover') { tone(587, 0, 0.16); tone(784, 0.1, 0.18); tone(1047, 0.2, 0.35); }
+  else if (kind === 'tea') { tone(523, 0, 0.2, 'triangle', 0.12); tone(659, 0.14, 0.28, 'triangle', 0.11); }
   else tone(70, 0, 0.14, 'sine', 0.3); // thud
 }
 

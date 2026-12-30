@@ -1,6 +1,6 @@
-# Yatra Nepal
+# Yatra Nepal — Realistic Open-World Nepal Driving Simulator
 
-A browser based, real geography ride prototype for Pokhara and Kathmandu Valley, Nepal. Kathmandu, Patan and Bhaktapur use a bundled OpenStreetMap based building and road extract rendered as a playable 3D world. Pokhara uses live OpenStreetMap based streets, buildings and terrain. Curated local landmarks and a CC0 motorcycle model are included.
+A browser-based **Realistic Open-World Nepal Driving Simulator** for Kathmandu Valley and Pokhara. Kathmandu, Patan and Bhaktapur use a real OpenStreetMap building, road, temple and Copernicus DEM terrain extract with PBR materials, shadows, reflections, dynamic weather, traffic AI, rigged pedestrians, and motorcycle suspension/tyre physics. Pokhara uses live OpenStreetMap-based streets, buildings and 3D terrain.
 
 ## Run the frontend
 

@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
-// Lightweight, original low-poly models adapted from the vehicle sketches in
-// the user's vehicles.js. Each complete vehicle is one merged geometry so the
-// game can still render traffic with one InstancedMesh per vehicle type.
+// Original instanced traffic vehicle models (motorcycles, scooters, cars, taxis,
+// Safa tempos, microbuses, buses, jeeps, cycle rickshaws, and Nepali cargo trucks).
+// Each vehicle merges into one geometry so distant traffic stays one InstancedMesh per type.
 const paint = (geometry: THREE.BufferGeometry, color: string) => {
   const c = new THREE.Color(color);
   const colors = new Float32Array(geometry.attributes.position.count * 3);
@@ -68,6 +68,31 @@ const rickshaw = (color: string, canopy: string) => [
   ...lights(0.4, 0.76, 1.03, -1.03),
 ];
 
+const truck = (cabColor: string, bedColor: string) => [
+  // Heavy chassis frame + front steel bumper
+  box(2.15, 0.24, 6.4, '#232629', 0, 0.56, 0),
+  box(2.26, 0.28, 0.22, '#cf9d2e', 0, 0.58, 3.24),
+  // Tall cab with windscreen, roof visor and painted crown
+  box(2.18, 1.55, 1.85, cabColor, 0, 1.44, 2.2),
+  box(2.2, 0.24, 1.9, '#b92d25', 0, 2.34, 2.18),
+  box(1.92, 0.62, 0.07, GLASS, 0, 1.72, 3.13),
+  box(0.07, 0.56, 0.92, GLASS, -1.09, 1.72, 2.25),
+  box(0.07, 0.56, 0.92, GLASS, 1.09, 1.72, 2.25),
+  // Wooden slatted Nepali cargo bed with side rails & tarp arch
+  box(2.24, 0.2, 4.35, '#4b3626', 0, 0.78, -0.98),
+  box(0.14, 1.25, 4.35, bedColor, -1.06, 1.48, -0.98),
+  box(0.14, 1.25, 4.35, bedColor, 1.06, 1.48, -0.98),
+  box(2.24, 1.25, 0.14, bedColor, 0, 1.48, -3.08),
+  box(2.24, 1.45, 0.14, bedColor, 0, 1.58, 1.12),
+  // Decorative side stripe + tarp cover
+  box(2.28, 0.14, 4.3, '#e0a938', 0, 1.52, -0.98),
+  box(2.16, 0.42, 4.2, '#415b4b', 0, 2.28, -0.98),
+  // Front axle + dual rear axles
+  ...wheels(0.48, 1.02, 2.15),
+  ...wheels(0.48, 1.02, -1.25, -2.25),
+  ...lights(0.76, 0.88, 3.25, -3.16),
+];
+
 const partsByType: Array<THREE.BufferGeometry[]> = [
   [wheel(0.34, 0, 0.7, 0.14), wheel(0.34, 0, -0.7, 0.14), box(0.3, 0.35, 1.1, '#981a19', 0, 0.65), box(0.34, 0.25, 0.45, '#c0c0c0', 0, 0.9, 0.25), box(0.8, 0.06, 0.06, '#333333', 0, 1.15, 0.55), ...rider(1.3, -0.2)],
   cycle('#216ba4', true),
@@ -78,6 +103,7 @@ const partsByType: Array<THREE.BufferGeometry[]> = [
   bus('#16834c', 7.2, 2.0),
   [box(1.8, 0.75, 3.9, '#526a42', 0, 0.85), box(1.7, 0.7, 2.3, '#526a42', 0, 1.55, -0.6), box(1.4, 0.38, 1.8, GLASS, 0, 1.6, -0.6), box(0.7, 0.7, 0.2, '#151515', 0, 1.1, -2.05), ...wheels(0.42, 0.92, 1.3, -1.3), ...lights(0.65, 0.95, 1.97, -1.97)],
   rickshaw('#17834c', '#d5a834'),
+  truck('#d97a26', '#6e472b'),
 ];
 
 export const trafficGeometries = partsByType.map((parts) => {

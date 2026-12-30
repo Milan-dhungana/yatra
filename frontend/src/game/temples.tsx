@@ -1,16 +1,39 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
+import { useYatraSpawn } from './yatraAssets';
+import { createKathmanduPbrSet, type PbrTextureSet } from './kathmanduTextures';
 
-// Low-poly temple models built procedurally (own geometry, no licensed assets
-// needed) and placed at real OpenStreetMap landmark coordinates. Used for
-// point landmarks that have no building footprint in the chunk data;
-// footprint buildings get the scaled roof treatment in BasantapurWorld.
+// Realistic temple models placed at real OpenStreetMap landmark coordinates.
+// Procedural fallback temples share our seamless Kathmandu PBR brick, plaster,
+// cobblestone, and clay roof tile sets (with normal + roughness maps).
 export type TempleLandmark = { id: number; name: string; kind: string; lon: number; lat: number; building?: string };
 
-const GOLD = '#c9973f';
+const GOLD = '#d4a342';
 const DARKWOOD = '#4a2c1c';
-const BRICK = '#9a5a40';
-const WHITE = '#e8e0cc';
+const BRICK = '#b46b50';
+const WHITE = '#eae2d0';
+
+function useTemplePbr() {
+  const [, setTick] = useState(0);
+  const bump = () => setTick((t) => t + 1);
+  const sets = useMemo(() => {
+    const brick = createKathmanduPbrSet('newari_brick.webp', 'brick', { repeatX: 1.4, repeatY: 1.2, normalStrength: 2.0, roughMin: 0.72, roughMax: 0.96, invertRoughness: true }, bump);
+    const roof = createKathmanduPbrSet('clay_roof_tiles.webp', 'roof', { repeatX: 2.2, repeatY: 1.8, normalStrength: 2.3, roughMin: 0.66, roughMax: 0.92, invertRoughness: true }, bump);
+    const stone = createKathmanduPbrSet('plaza_cobblestone.webp', 'cobble', { repeatX: 1.6, repeatY: 1.6, normalStrength: 2.0, roughMin: 0.68, roughMax: 0.95, invertRoughness: true }, bump);
+    const plaster = createKathmanduPbrSet('weathered_plaster.webp', 'plaster', { repeatX: 1.2, repeatY: 1.2, normalStrength: 1.4, roughMin: 0.78, roughMax: 0.97, invertRoughness: true }, bump);
+    return { brick, roof, stone, plaster };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => () => {
+    sets.brick.dispose();
+    sets.roof.dispose();
+    sets.stone.dispose();
+    sets.plaster.dispose();
+  }, [sets]);
+  return sets;
+}
+
+type TempleMats = { brick: PbrTextureSet; roof: PbrTextureSet; stone: PbrTextureSet; plaster: PbrTextureSet };
 
 function Finial({ y }: { y: number }) {
   return (
@@ -22,24 +45,24 @@ function Finial({ y }: { y: number }) {
   );
 }
 
-export function PagodaTemple() {
+export function PagodaTemple({ pbr }: { pbr?: TempleMats }) {
   return (
     <group>
       {[0, 1, 2].map((s) => (
-        <mesh key={s} position={[0, 0.3 + s * 0.62, 0]} castShadow>
+        <mesh key={s} position={[0, 0.3 + s * 0.62, 0]} castShadow receiveShadow>
           <boxGeometry args={[6.4 - s * 0.5, 0.6, 6.4 - s * 0.5]} />
-          <meshStandardMaterial color={s === 0 ? '#8a7a63' : '#7a6a54'} roughness={1} />
+          <meshStandardMaterial map={pbr?.stone.map} normalMap={pbr?.stone.normalMap} roughnessMap={pbr?.stone.roughnessMap} color={s === 0 ? '#9c8f7a' : '#8d806b'} roughness={1} />
         </mesh>
       ))}
-      <mesh position={[0, 3.1, 0]} castShadow><boxGeometry args={[4.4, 2.4, 4.4]} /><meshStandardMaterial color={BRICK} roughness={0.95} /></mesh>
-      <mesh position={[0, 3.1, 2.24]}><boxGeometry args={[1.1, 1.7, 0.08]} /><meshStandardMaterial color={DARKWOOD} roughness={0.9} /></mesh>
+      <mesh position={[0, 3.1, 0]} castShadow receiveShadow><boxGeometry args={[4.4, 2.4, 4.4]} /><meshStandardMaterial map={pbr?.brick.map} normalMap={pbr?.brick.normalMap} roughnessMap={pbr?.brick.roughnessMap} color={BRICK} roughness={1} /></mesh>
+      <mesh position={[0, 3.1, 2.24]}><boxGeometry args={[1.1, 1.7, 0.08]} /><meshStandardMaterial color={DARKWOOD} roughness={0.82} /></mesh>
       {[0, 1, 2].map((t) => (
         <group key={t} position={[0, 4.35 + t * 1.45, 0]}>
-          <mesh position={[0, 0.55, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
+          <mesh position={[0, 0.55, 0]} rotation={[0, Math.PI / 4, 0]} castShadow receiveShadow>
             <coneGeometry args={[3.9 - t * 0.75, 1.1, 4]} />
-            <meshStandardMaterial color={t === 0 ? '#5b2b20' : '#6e3524'} roughness={0.9} flatShading />
+            <meshStandardMaterial map={pbr?.roof.map} normalMap={pbr?.roof.normalMap} roughnessMap={pbr?.roof.roughnessMap} color={t === 0 ? '#9e543e' : '#b26148'} roughness={1} />
           </mesh>
-          {t < 2 && <mesh position={[0, 1.15, 0]}><boxGeometry args={[2.6 - t * 0.6, 0.55, 2.6 - t * 0.6]} /><meshStandardMaterial color={BRICK} roughness={0.95} /></mesh>}
+          {t < 2 && <mesh position={[0, 1.15, 0]} castShadow receiveShadow><boxGeometry args={[2.6 - t * 0.6, 0.55, 2.6 - t * 0.6]} /><meshStandardMaterial map={pbr?.brick.map} normalMap={pbr?.brick.normalMap} roughnessMap={pbr?.brick.roughnessMap} color={BRICK} roughness={1} /></mesh>}
         </group>
       ))}
       <Finial y={8.1} />
@@ -108,20 +131,21 @@ export function StupaModel() {
 // real OSM coordinates. Placed by BasantapurWorld; the underlying footprint
 // building is suppressed there so this model replaces it (collision retained).
 export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY: (x: number, z: number) => number }) {
+  const pbr = useTemplePbr();
   const tiers = [0, 1, 2, 3, 4];
   return (
     <group position={[x, groundY(x, z), z]} rotation={[0, 1.9, 0]}>
       {/* stepped plinth + front steps */}
       {[0, 1, 2].map((s) => (
-        <mesh key={s} position={[0, 0.4 + s * 0.8, 0]} castShadow>
+        <mesh key={s} position={[0, 0.4 + s * 0.8, 0]} castShadow receiveShadow>
           <boxGeometry args={[19 - s * 2, 0.8, 19 - s * 2]} />
-          <meshStandardMaterial color={s === 0 ? '#8a7a63' : '#97876c'} roughness={1} />
+          <meshStandardMaterial map={pbr.stone.map} normalMap={pbr.stone.normalMap} roughnessMap={pbr.stone.roughnessMap} color={s === 0 ? '#9c8f78' : '#aa9c82'} roughness={1} />
         </mesh>
       ))}
       {[0, 1, 2].map((s) => (
-        <mesh key={s} position={[0, 0.25 + s * 0.75, 9.6 - s * 0.9]} castShadow>
+        <mesh key={s} position={[0, 0.25 + s * 0.75, 9.6 - s * 0.9]} castShadow receiveShadow>
           <boxGeometry args={[3.2, 0.5, 1.1]} />
-          <meshStandardMaterial color="#a08e72" roughness={1} />
+          <meshStandardMaterial map={pbr.stone.map} normalMap={pbr.stone.normalMap} roughnessMap={pbr.stone.roughnessMap} color="#b2a288" roughness={1} />
         </mesh>
       ))}
       {/* stacked bodies + roofs */}
@@ -131,21 +155,21 @@ export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY:
         const roofR = 10.2 - t * 1.55;
         return (
           <group key={t}>
-            <mesh position={[0, bodyY, 0]} castShadow>
+            <mesh position={[0, bodyY, 0]} castShadow receiveShadow>
               <boxGeometry args={[bodyW, 2.5, bodyW]} />
-              <meshStandardMaterial color={t % 2 ? '#a55f42' : '#9a563c'} roughness={0.95} />
+              <meshStandardMaterial map={pbr.brick.map} normalMap={pbr.brick.normalMap} roughnessMap={pbr.brick.roughnessMap} color={t % 2 ? '#c47558' : '#b2654a'} roughness={1} />
             </mesh>
             {/* carved dark window insets on the front face */}
             {[-0.28, 0, 0.28].map((fx, wi) => (
               <mesh key={wi} position={[fx * bodyW, bodyY + 0.15, bodyW / 2 + 0.04]}>
                 <boxGeometry args={[bodyW * 0.16, 1.15, 0.08]} />
-                <meshStandardMaterial color="#2c1a10" roughness={0.9} />
+                <meshStandardMaterial color="#2c1a10" roughness={0.85} />
               </mesh>
             ))}
             {/* wide overhanging tiled roof */}
-            <mesh position={[0, bodyY + 2.15, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
+            <mesh position={[0, bodyY + 2.15, 0]} rotation={[0, Math.PI / 4, 0]} castShadow receiveShadow>
               <coneGeometry args={[roofR, 1.7, 4]} />
-              <meshStandardMaterial color="#55301f" roughness={0.92} flatShading />
+              <meshStandardMaterial map={pbr.roof.map} normalMap={pbr.roof.normalMap} roughnessMap={pbr.roof.roughnessMap} color="#9e543e" roughness={1} />
             </mesh>
             {t < 2 && [0, 1, 2, 3].map((c) => {
               const a = (c * Math.PI) / 2 + Math.PI / 4;
@@ -159,6 +183,15 @@ export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY:
           </group>
         );
       })}
+      {/* Stone guardian lions (singha) flanking the main temple stairs */}
+      {[-2.3, 2.3].map((lx) => (
+        <group key={lx} position={[lx, 0, 10.6]}>
+          <mesh position={[0, 0.45, 0]} castShadow><boxGeometry args={[1.25, 0.9, 1.55]} /><meshStandardMaterial color="#8f816a" roughness={0.95} /></mesh>
+          <mesh position={[0, 1.25, 0]} castShadow><boxGeometry args={[0.85, 0.85, 1.05]} /><meshStandardMaterial color="#9e8e74" roughness={0.92} /></mesh>
+          <mesh position={[0, 1.85, 0.28]} castShadow><sphereGeometry args={[0.42, 10, 8]} /><meshStandardMaterial color="#a8987d" roughness={0.9} /></mesh>
+          <mesh position={[0, 1.55, 0.35]}><boxGeometry args={[0.72, 0.45, 0.4]} /><meshStandardMaterial color="#7e6f58" roughness={0.96} /></mesh>
+        </group>
+      ))}
       {/* eave struts under the lowest roof */}
       {Array.from({ length: 9 }, (_, i) => (
         <mesh key={i} position={[-4.4 + i * 1.1, 5.15, 5.85]} rotation={[0.5, 0, 0]}>
@@ -187,6 +220,30 @@ export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY:
   );
 }
 
+function YatraLandmarkModel({ name, scale = 1, fallback }: { name: string; scale?: number; fallback: React.ReactNode }) {
+  const inst = useYatraSpawn(name, { castShadow: true });
+  if (!inst) return <>{fallback}</>;
+  return <primitive object={inst.object} scale={scale} />;
+}
+
+export function DharaharaTower({ x, z, groundY }: { x: number; z: number; groundY: (x: number, z: number) => number }) {
+  const inst = useYatraSpawn('dharahara_tower', { castShadow: true });
+  const y = groundY(x, z);
+  return (
+    <group position={[x, y, z]}>
+      {inst ? (
+        // Dharahara landmark GLB scaled toward the rebuilt tower silhouette.
+        <primitive object={inst.object} scale={2.2} />
+      ) : (
+        <mesh position={[0, 24, 0]} castShadow>
+          <cylinderGeometry args={[3.2, 4.4, 48, 12]} />
+          <meshStandardMaterial color="#ece5d5" roughness={0.8} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
 export default function Temples({ landmarks, focus, toLocal, groundY, limit = 4 }: {
   landmarks: TempleLandmark[];
   focus: { x: number; z: number };
@@ -194,8 +251,14 @@ export default function Temples({ landmarks, focus, toLocal, groundY, limit = 4 
   groundY: (x: number, z: number) => number;
   limit?: number;
 }) {
+  const pbr = useTemplePbr();
   const placed = useMemo(() => {
-    const religious = landmarks.filter((lm) => !lm.building && (lm.kind === 'place_of_worship' || /temple|stupa|mandir|bahal|bihar|monument/i.test(lm.name)));
+    const religious = landmarks.filter(
+      (lm) =>
+        !lm.building &&
+        (lm.kind === 'place_of_worship' ||
+          /temple|stupa|mandir|bahal|bihar|monument|dhunge|hiti|spout/i.test(lm.name)),
+    );
     return religious
       .map((lm) => { const [x, z] = toLocal(lm.lon, lm.lat); return { lm, x, z, d: Math.hypot(x - focus.x, z - focus.z) }; })
       .filter((p) => p.d < 230)
@@ -207,11 +270,14 @@ export default function Temples({ landmarks, focus, toLocal, groundY, limit = 4 
     <group>
       {placed.map(({ lm, x, z }) => {
         const isStupa = /stupa/i.test(lm.name);
-        const scale = 0.85 + ((Math.abs(lm.id) % 5) * 0.14);
+        const isHiti = /dhunge|hiti|spout/i.test(lm.name);
+        const scale = 0.85 + ((Math.abs(lm.id) % 5) * 0.12);
         const yaw = (Math.abs(lm.id) % 8) * (Math.PI / 4);
+        const fallback = isStupa ? <StupaModel /> : (Math.abs(lm.id) % 2 === 0 ? <PagodaTemple pbr={pbr} /> : <ShikharaTemple />);
+        const modelName = isHiti ? 'dhunge_dhara' : isStupa ? 'stupa' : (Math.abs(lm.id) % 2 === 0 ? 'temple_pagoda' : null);
         return (
-          <group key={lm.id} position={[x, groundY(x, z), z]} rotation={[0, yaw, 0]} scale={scale}>
-            {isStupa ? <StupaModel /> : (Math.abs(lm.id) % 2 === 0 ? <PagodaTemple /> : <ShikharaTemple />)}
+          <group key={lm.id} position={[x, groundY(x, z), z]} rotation={[0, yaw, 0]} scale={isHiti ? 1 : scale}>
+            {modelName ? <YatraLandmarkModel name={modelName} fallback={fallback} /> : fallback}
           </group>
         );
       })}

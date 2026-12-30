@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { useYatraSpawn } from './yatraAssets';
+import { createKathmanduPbrSet } from './kathmanduTextures';
+
+function HeroProp({ name, x, y, z, yaw }: { name: string; x: number; y: number; z: number; yaw: number }) {
+  const inst = useYatraSpawn(name, { castShadow: true });
+  if (!inst) return null;
+  return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} />;
+}
 
 // Reusable street kit (~10 pieces), scattered deterministically along the
 // mapped roads near the player. Everything repeated is InstancedMesh.
@@ -26,35 +34,24 @@ function useInstances(ref: React.RefObject<THREE.InstancedMesh | null>, matrices
   }, [ref, matrices]);
 }
 
-function shutterTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#7e8b93'; g.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 18) {
-    g.fillStyle = '#98a4ab'; g.fillRect(0, y, 256, 7);
-    g.fillStyle = '#5d686f'; g.fillRect(0, y + 12, 256, 4);
-  }
-  g.fillStyle = 'rgba(60,50,40,.35)';
-  for (let i = 0; i < 40; i++) g.fillRect(Math.random() * 256, Math.random() * 256, 8, 3);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 function nepaliShopSignTexture() {
   const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const g = c.getContext('2d')!;
+  const titles = ['किराना पसल', 'चिया घर', 'नेवारी खाजा'];
+  const title = titles[Math.floor(Math.random() * titles.length)];
   g.fillStyle = '#24493e'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = 'rgba(255,245,220,0.06)';
+  for (let i = 0; i < 60; i++) g.fillRect((i * 19) % 512, (i * 37) % 256, 18, 2);
+  g.fillStyle = '#9d3f2b'; g.fillRect(0, 0, c.width, 22);
   g.strokeStyle = '#e7bd69'; g.lineWidth = 10; g.strokeRect(10, 10, 492, 236);
   g.fillStyle = '#f4e5c3'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = 'bold 76px "Noto Sans Devanagari", sans-serif'; g.fillText('किराना पसल', 256, 103);
-  g.fillStyle = '#e8bd6c'; g.font = 'bold 27px Arial, sans-serif'; g.fillText('TEA · GROCERIES · MOMO', 256, 190);
+  g.font = 'bold 74px "Tiro Devanagari Hindi", "Noto Sans Devanagari", sans-serif'; g.fillText(title, 256, 108);
+  g.fillStyle = '#e8bd6c'; g.font = 'bold 26px "Mukta", Arial, sans-serif'; g.fillText('TEA · GROCERIES · MOMO', 256, 192);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
 
-export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY, collides, widthOf, dusk, polesRef }: {
+export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY, collides, widthOf, dusk, polesRef, teaStallsRef, lowPower = false }: {
   roads: RoadLike[];
   focus: { x: number; z: number };
   detailRadius: number;
@@ -64,6 +61,8 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
   widthOf: (road: RoadLike) => number;
   dusk: boolean;
   polesRef?: React.MutableRefObject<{ x: number; z: number }[]>;
+  teaStallsRef?: React.MutableRefObject<{ x: number; z: number }[]>;
+  lowPower?: boolean;
 }) {
   const placed = useMemo(() => {
     const dummy = makeDummy();
@@ -73,6 +72,10 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     const crateM: Mat4[] = [], binM: Mat4[] = [], bollardM: Mat4[] = [];
     const stallCounterM: Mat4[] = [], stallCanopyM: Mat4[] = [], stallCanopyColors: string[] = [];
     const scooterBodyM: Mat4[] = [], scooterWheelM: Mat4[] = [], scooterColors: string[] = [];
+    const potM: Mat4[] = [], plantM: Mat4[] = [];
+    const heroProps: Array<{ key: string; name: string; x: number; y: number; z: number; yaw: number }> = [];
+    const teaStalls: { x: number; z: number }[] = [];
+    let teaCount = 0, fruitCount = 0, flagCount = 0, lampCount = 0;
     const dummyAt = (x: number, z: number, y: number, yaw: number, sx = 1, sy = 1, sz = 1, rx = 0) => {
       dummy.position.set(x, y, z); dummy.rotation.set(rx, yaw, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
       return dummy.matrix.clone();
@@ -126,17 +129,8 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 0.7));
           if (!collides(px, pz, 1.0) && !nearJunction(px, pz)) pushPoleSet(px, pz, yaw, nx * side, nz * side, road.id);
         }
-        // shop shutter + awning at the road edge
-        if (h >= 0.68 && h < 0.82) {
-          const t = 0.3 + hash01(road.id + i * 31) * 0.4;
-          const [px, pz] = edge(ax + dx * t, az + dz * t, side * (w / 2 + 0.45));
-          if (!collides(px, pz, 0.6) && !nearJunction(px, pz, 5)) {
-            const gy = groundY(px, pz);
-            const faceYaw = Math.atan2(-nx * side, -nz * side);
-            shutterM.push(dummyAt(px, pz, gy + 1.15, faceYaw));
-            awningM.push(dummyAt(px - nx * side * 0.4, pz - nz * side * 0.4, gy + 2.5, faceYaw, 1, 1, 1, 0.5));
-          }
-        }
+        // (Shop shutters & awnings are placed directly on real building facades in FacadeDetails
+        //  to prevent detached shutters floating near curbs/roads.)
         // crate stack
         if (h >= 0.82 && h < 0.88) {
           const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 0.6));
@@ -148,18 +142,27 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
             }
           }
         }
+        // potted terracotta plants near shop edges
+        if (h >= 0.45 && h < 0.72 && potM.length < 48) {
+          const [px, pz] = edge(ax + dx * 0.28, az + dz * 0.28, side * (w / 2 + 0.52));
+          if (!collides(px, pz, 0.45) && !nearJunction(px, pz, 5)) {
+            const gy = groundY(px, pz);
+            potM.push(dummyAt(px, pz, gy + 0.24, yaw));
+            plantM.push(dummyAt(px, pz, gy + 0.62, yaw, 0.9 + h * 0.25, 0.9 + h * 0.3, 0.9 + h * 0.25));
+          }
+        }
         // litter bin
         if (h >= 0.88 && h < 0.92) {
           const [px, pz] = edge(ax + dx * 0.4, az + dz * 0.4, side * (w / 2 + 0.6));
           if (!collides(px, pz, 0.7)) binM.push(dummyAt(px, pz, groundY(px, pz) + 0.45, yaw));
         }
-        // sign board
+        // sign board (tucked well behind the kerb and clear of intersections/camera line)
         if (h >= 0.92 && h < 0.97) {
-          const [px, pz] = edge(ax + dx * 0.6, az + dz * 0.6, side * (w / 2 + 1.0));
-          if (!collides(px, pz, 0.7)) {
+          const [px, pz] = edge(ax + dx * 0.6, az + dz * 0.6, side * (w / 2 + 1.45));
+          if (!collides(px, pz, 0.85) && !nearJunction(px, pz, 10)) {
             const gy = groundY(px, pz);
-            signPostM.push(dummyAt(px, pz, gy + 1.4, yaw));
-            signM.push(dummyAt(px, pz, gy + 2.6, yaw));
+            signPostM.push(dummyAt(px, pz, gy + 1.2, yaw));
+            signM.push(dummyAt(px, pz, gy + 2.35, yaw));
           }
         }
         // bollards near a segment start (junction-ish detail)
@@ -169,14 +172,42 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
             if (!collides(px, pz, 0.5)) bollardM.push(dummyAt(px, pz, groundY(px, pz) + 0.4, 0));
           }
         }
-        // roadside stall (counter + canopy)
+        // roadside stall (counter + canopy, upgraded to GLB tea_stall/fruit_cart near camera)
         if (len > 22 && h > 0.9) {
           const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 1.2));
           if (!collides(px, pz, 1.2) && !nearJunction(px, pz, 8)) {
             const gy = groundY(px, pz);
-            stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
-            stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
-            stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
+            const faceYaw = Math.atan2(-nx * side, -nz * side);
+            const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 80;
+            if (near && teaCount < 4 && hash01(road.id * 5 + i) > 0.45) {
+              heroProps.push({ key: `tea-${road.id}-${i}`, name: 'tea_stall', x: px, y: gy, z: pz, yaw: faceYaw });
+              teaStalls.push({ x: px, z: pz });
+              teaCount++;
+            } else if (near && fruitCount < 3 && hash01(road.id * 9 + i) > 0.5) {
+              heroProps.push({ key: `fruit-${road.id}-${i}`, name: 'fruit_cart', x: px, y: gy, z: pz, yaw: faceYaw });
+              fruitCount++;
+            } else {
+              stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
+              stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
+              stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
+            }
+          }
+        }
+        // overhead prayer flags across narrow streets & alleys
+        if (!lowPower && flagCount < 4 && w <= 7.5 && len > 18 && h > 0.35 && h < 0.48) {
+          const mx2 = ax + dx * 0.5, mz2 = az + dz * 0.5;
+          if (Math.hypot(mx2 - focus.x, mz2 - focus.z) < 90 && !nearJunction(mx2, mz2, 8)) {
+            const gy = groundY(mx2, mz2);
+            heroProps.push({ key: `flag-${road.id}-${i}`, name: 'prayer_flags', x: mx2, y: gy + 4.4, z: mz2, yaw: Math.atan2(nx, nz) });
+            flagCount++;
+          }
+        }
+        // GLB streetlights on wider roads near the camera
+        if (!lowPower && lampCount < 6 && w >= 6.5 && len > 24 && h > 0.18 && h < 0.32) {
+          const [px, pz] = edge(ax + dx * 0.35, az + dz * 0.35, side * (w / 2 + 0.8));
+          if (!collides(px, pz, 0.7) && !nearJunction(px, pz, 7) && Math.hypot(px - focus.x, pz - focus.z) < 85) {
+            heroProps.push({ key: `lamp-${road.id}-${i}`, name: 'streetlight', x: px, y: groundY(px, pz), z: pz, yaw: Math.atan2(-nx * side, -nz * side) });
+            lampCount++;
           }
         }
         // parked scooter at the kerb
@@ -236,31 +267,38 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
       }
     }
 
-    // sagging wires between consecutive poles on the same road
+    // Tangled overhead black electrical/fiber wires (authentic Kathmandu bundle)
     const wirePts: number[] = [];
     for (let i = 1; i < poles.length; i++) {
       const a = poles[i - 1], b = poles[i];
       if (a.roadId !== b.roadId) continue;
       const dist = Math.hypot(b.x - a.x, b.z - a.z);
       if (dist > 75 || dist < 4) continue;
-      for (const off of [-0.75, 0.75]) {
-        const ax2 = a.x + a.perpX * off, az2 = a.z + a.perpZ * off;
-        const bx2 = b.x + b.perpX * off, bz2 = b.z + b.perpZ * off;
-        const segs = 6;
+      const strands = [
+        { off: -0.75, dy: 0, sag: 1.05 },
+        { off: -0.25, dy: -0.18, sag: 1.45 },
+        { off: 0.25, dy: -0.28, sag: 1.65 },
+        { off: 0.75, dy: 0.04, sag: 1.15 },
+      ];
+      for (const st of strands) {
+        const ax2 = a.x + a.perpX * st.off, az2 = a.z + a.perpZ * st.off;
+        const bx2 = b.x + b.perpX * st.off, bz2 = b.z + b.perpZ * st.off;
+        const segs = 7;
         for (let s = 0; s < segs; s++) {
           const t0 = s / segs, t1 = (s + 1) / segs;
-          const sag = (t: number) => Math.sin(t * Math.PI) * 1.15;
+          const sag0 = Math.sin(t0 * Math.PI) * st.sag;
+          const sag1 = Math.sin(t1 * Math.PI) * st.sag;
           wirePts.push(
-            ax2 + (bx2 - ax2) * t0, a.y + 6.55 - sag(t0), az2 + (bz2 - az2) * t0,
-            ax2 + (bx2 - ax2) * t1, a.y + 6.55 - sag(t1) + (b.y - a.y) * t1, az2 + (bz2 - az2) * t1,
+            ax2 + (bx2 - ax2) * t0, a.y + 6.55 + st.dy - sag0 + (b.y - a.y) * t0, az2 + (bz2 - az2) * t0,
+            ax2 + (bx2 - ax2) * t1, a.y + 6.55 + st.dy - sag1 + (b.y - a.y) * t1, az2 + (bz2 - az2) * t1,
           );
         }
       }
     }
     const wireGeo = new THREE.BufferGeometry();
     wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
-    return { poles, poleM, crossM, transM, lampArmM, lampHeadM, shutterM, awningM, signM, signPostM, crateM, binM, bollardM, stallCounterM, stallCanopyM, stallCanopyColors, scooterBodyM, scooterWheelM, scooterColors, wireGeo };
-  }, [roads, toLocal, groundY, collides, widthOf, focus, detailRadius]);
+    return { poles, heroProps, teaStalls, poleM, crossM, transM, lampArmM, lampHeadM, shutterM, awningM, signM, signPostM, crateM, binM, bollardM, stallCounterM, stallCanopyM, stallCanopyColors, scooterBodyM, scooterWheelM, scooterColors, potM, plantM, wireGeo };
+  }, [roads, toLocal, groundY, collides, widthOf, focus, detailRadius, lowPower]);
 
   const refs = {
     pole: useRef<THREE.InstancedMesh>(null), cross: useRef<THREE.InstancedMesh>(null), trans: useRef<THREE.InstancedMesh>(null),
@@ -270,6 +308,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     crate: useRef<THREE.InstancedMesh>(null), bin: useRef<THREE.InstancedMesh>(null), bollard: useRef<THREE.InstancedMesh>(null),
     stallCounter: useRef<THREE.InstancedMesh>(null), stallCanopy: useRef<THREE.InstancedMesh>(null),
     scooterBody: useRef<THREE.InstancedMesh>(null), scooterWheel: useRef<THREE.InstancedMesh>(null),
+    pot: useRef<THREE.InstancedMesh>(null), plant: useRef<THREE.InstancedMesh>(null),
   };
   useInstances(refs.pole, placed.poleM);
   useInstances(refs.cross, placed.crossM);
@@ -287,15 +326,29 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
   useInstances(refs.stallCanopy, placed.stallCanopyM);
   useInstances(refs.scooterBody, placed.scooterBodyM);
   useInstances(refs.scooterWheel, placed.scooterWheelM);
+  useInstances(refs.pot, placed.potM);
+  useInstances(refs.plant, placed.plantM);
 
-  // Publish pole positions for bike collision in the parent scene
+  // Publish pole & tea-stall positions for bike collision and interaction prompts
   useEffect(() => {
     if (polesRef) polesRef.current = placed.poles.map((p) => ({ x: p.x, z: p.z }));
-  }, [placed, polesRef]);
+    if (teaStallsRef) teaStallsRef.current = placed.teaStalls;
+  }, [placed, polesRef, teaStallsRef]);
 
-  const shutterTex = useMemo(shutterTexture, []);
+  const [shutterMaps, setShutterMaps] = useState<{ map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture } | null>(null);
+  const shutterPbr = useMemo(
+    () =>
+      createKathmanduPbrSet(
+        'shop_shutter_facade.webp',
+        'shutter',
+        { repeatX: 1, repeatY: 1, normalStrength: 2.2, roughMin: 0.48, roughMax: 0.88, invertRoughness: true },
+        (updated) => setShutterMaps({ ...updated }),
+      ),
+    [],
+  );
+  const activeShutter = shutterMaps ?? { map: shutterPbr.map, normalMap: shutterPbr.normalMap, roughnessMap: shutterPbr.roughnessMap };
   const shopSignTex = useMemo(nepaliShopSignTexture, []);
-  useEffect(() => () => { shutterTex.dispose(); shopSignTex.dispose(); }, [shutterTex, shopSignTex]);
+  useEffect(() => () => { shutterPbr.dispose(); shopSignTex.dispose(); }, [shutterPbr, shopSignTex]);
   useEffect(() => {
     const body = refs.scooterBody.current;
     if (body) placed.scooterColors.forEach((c, i) => body.setColorAt(i, new THREE.Color(c)));
@@ -315,11 +368,11 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
       {im(refs.cross, placed.crossM.length, <><boxGeometry args={[1.7, 0.09, 0.09]} /><meshStandardMaterial color="#4a3a28" roughness={1} /></>)}
       {im(refs.trans, placed.transM.length, <><boxGeometry args={[0.65, 0.9, 0.5]} /><meshStandardMaterial color="#5d6a70" roughness={0.8} metalness={0.3} /></>)}
       {im(refs.lampArm, placed.lampArmM.length, <><boxGeometry args={[0.07, 0.07, 2.3]} /><meshStandardMaterial color="#3a3f42" roughness={0.8} /></>)}
-      {im(refs.lampHead, placed.lampHeadM.length, <><boxGeometry args={[0.55, 0.12, 0.28]} /><meshStandardMaterial color={dusk ? '#ffd98a' : '#6a6f72'} emissive={dusk ? '#ffca66' : '#000000'} emissiveIntensity={dusk ? 1.6 : 0} roughness={0.6} /></>)}
-      {im(refs.shutter, placed.shutterM.length, <><boxGeometry args={[2.6, 2.2, 0.1]} /><meshStandardMaterial map={shutterTex} roughness={0.75} metalness={0.25} /></>)}
+      {im(refs.lampHead, placed.lampHeadM.length, <><boxGeometry args={[0.55, 0.12, 0.28]} /><meshStandardMaterial color={dusk ? '#ffe099' : '#5f6568'} emissive={dusk ? '#ffbf52' : '#000000'} emissiveIntensity={dusk ? 2.4 : 0} roughness={0.5} /></>)}
+      {im(refs.shutter, placed.shutterM.length, <><boxGeometry args={[2.6, 2.2, 0.1]} /><meshStandardMaterial map={activeShutter.map} normalMap={activeShutter.normalMap} normalScale={new THREE.Vector2(0.85, 0.85)} roughnessMap={activeShutter.roughnessMap} roughness={0.95} metalness={0.35} /></>)}
       {im(refs.awning, placed.awningM.length, <><boxGeometry args={[3.0, 0.06, 1.3]} /><meshStandardMaterial color="#7a4a34" roughness={0.95} side={THREE.DoubleSide} /></>)}
-      {im(refs.signPost, placed.signPostM.length, <><cylinderGeometry args={[0.05, 0.05, 2.8, 6]} /><meshStandardMaterial color="#4a4f52" roughness={0.8} /></>)}
-      {im(refs.sign, placed.signM.length, <><boxGeometry args={[1.5, 0.95, 0.07]} /><meshStandardMaterial map={shopSignTex} roughness={0.72} /></>)}
+      {im(refs.signPost, placed.signPostM.length, <><cylinderGeometry args={[0.04, 0.04, 2.4, 6]} /><meshStandardMaterial color="#4a4f52" roughness={0.8} /></>)}
+      {im(refs.sign, placed.signM.length, <><boxGeometry args={[1.05, 0.56, 0.06]} /><meshStandardMaterial map={shopSignTex} roughness={0.72} /></>)}
       {im(refs.crate, placed.crateM.length, <><boxGeometry args={[0.62, 0.55, 0.62]} /><meshStandardMaterial color="#9a7a52" roughness={1} /></>)}
       {im(refs.bin, placed.binM.length, <><cylinderGeometry args={[0.32, 0.28, 0.85, 8]} /><meshStandardMaterial color="#33523c" roughness={0.9} /></>)}
       {im(refs.bollard, placed.bollardM.length, <><cylinderGeometry args={[0.09, 0.09, 0.8, 6]} /><meshStandardMaterial color="#c8a83a" roughness={0.8} /></>)}
@@ -327,9 +380,14 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
       {im(refs.stallCanopy, placed.stallCanopyM.length, <><boxGeometry args={[2.5, 0.08, 1.7]} /><meshStandardMaterial roughness={0.9} side={THREE.DoubleSide} /></>)}
       {im(refs.scooterBody, placed.scooterBodyM.length, <><boxGeometry args={[0.42, 0.55, 1.35]} /><meshStandardMaterial roughness={0.55} metalness={0.2} /></>)}
       {im(refs.scooterWheel, placed.scooterWheelM.length, <><torusGeometry args={[0.2, 0.075, 6, 12]} /><meshStandardMaterial color="#222222" roughness={0.95} /></>)}
+      {im(refs.pot, placed.potM.length, <><cylinderGeometry args={[0.22, 0.16, 0.48, 8]} /><meshStandardMaterial color="#9e5236" roughness={0.92} /></>)}
+      {im(refs.plant, placed.plantM.length, <><dodecahedronGeometry args={[0.3, 0]} /><meshStandardMaterial color="#3c6334" roughness={0.9} /></>)}
       <lineSegments geometry={placed.wireGeo}>
-        <lineBasicMaterial color="#181818" transparent opacity={0.55} />
+        <lineBasicMaterial color="#121214" transparent opacity={0.78} />
       </lineSegments>
+      {placed.heroProps.map((prop) => (
+        <HeroProp key={prop.key} name={prop.name} x={prop.x} y={prop.y} z={prop.z} yaw={prop.yaw} />
+      ))}
     </group>
   );
 }
