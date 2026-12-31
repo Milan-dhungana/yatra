@@ -4,7 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import type { RoadLike } from './streetKit';
 import { trafficGeometries } from './trafficModels';
 import { gameEvents, useGame } from './state';
-import { PEDESTRIAN_GLB_VARIANTS, TRAFFIC_GLB_VARIANTS, useYatraSpawn } from './yatraAssets';
+import { PEDESTRIAN_GLB_VARIANTS, TRAFFIC_GLB_VARIANTS, useYatraSpawn, type YatraInstance } from './yatraAssets';
 
 // Living streets: walkers, traffic (bikes/scooters/taxis/microbuses/buses/jeeps/tempos),
 // dogs, cows and pigeons. Repeated distant entities use InstancedMesh; near-camera
@@ -33,6 +33,7 @@ type Junction = {
   hasOsmSignal: boolean;
 };
 type Path = {
+  id: string;
   pts: [number, number][];
   cum: number[];
   total: number;
@@ -72,6 +73,31 @@ function pointAt(path: Path, s: number) {
   const length = Math.hypot(tangent.x, tangent.z) || 1;
   return { x: point.x, z: point.z, dx: tangent.x / length, dz: tangent.z / length };
 }
+
+/** Nearest arc-length position on a set of paths (used to migrate entities without teleporting). */
+function closestPointOnPaths(paths: Path[], x: number, z: number): { index: number; s: number; distance: number } {
+  let best = { index: 0, s: paths.length ? paths[0].total * 0.5 : 0, distance: Infinity };
+  paths.forEach((p, index) => {
+    if (x < p.minX - 30 || x > p.maxX + 30 || z < p.minZ - 30 || z > p.maxZ + 30) return;
+    for (let i = 1; i < p.pts.length; i++) {
+      const [ax, az] = p.pts[i - 1], [bx, bz] = p.pts[i];
+      const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+      if (len2 < 0.01) continue;
+      const u = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / len2, 0, 1);
+      const distance = Math.hypot(x - (ax + dx * u), z - (az + dz * u));
+      if (distance < best.distance) best = { index, s: p.cum[i - 1] + Math.sqrt(len2) * u, distance };
+    }
+  });
+  return best;
+}
+
+/** Smooth distance-based visibility so entities never pop at their active radius. */
+function distanceFade(distance: number, fullUntil: number, fadeBand = 14): number {
+  return 1 - THREE.MathUtils.smoothstep(distance, fullUntil, fullUntil + fadeBand);
+}
+
+const oVisible = (o: { spawned: boolean; retiring: boolean; fade: number }) =>
+  o.spawned && !o.retiring && o.fade > 0.35;
 
 function keepOffMotorRoads(paths: Path[], x: number, z: number, extraMargin = 1.65) {
   let px = x, pz = z;
@@ -166,7 +192,74 @@ function findSafeAnimalSpot(
   return { x: cx, z: cz, ok: false };
 }
 
-type SlotPose = { active: boolean; x: number; y: number; z: number; yaw: number; speed: number };
+type SlotPose = {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  /** 0..1 GLB-vs-instanced crossfade blend (stable per slot). */
+  blend: number;
+  /** 0..1 final visibility scale, including distance and spawn fades. */
+  fade: number;
+};
+
+const newSlotPose = (): React.MutableRefObject<SlotPose> => ({
+  current: { active: false, x: 0, y: -100, z: 0, yaw: 0, speed: 0, blend: 0, fade: 0 },
+});
+
+/** Shared material cache key for the per-instance opacity shader patch. */
+const FADE_CACHE_KEY = 'yatra-instance-fade';
+const FADE_ATTR = 'instanceFade';
+
+function patchFadeShader(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float instanceFade;\nvarying float vInstanceFade;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceFade = instanceFade;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vInstanceFade;')
+    .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse, opacity * vInstanceFade );');
+}
+
+/** Give each GLB instance its own alpha-hashed materials so fading one entity never fades another. */
+function useFadeMaterials(inst: YatraInstance | null) {
+  const matsRef = useRef<THREE.Material[]>([]);
+  useEffect(() => {
+    const mats: THREE.Material[] = [];
+    if (inst) {
+      inst.object.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.material) return;
+        const cloneOne = (src: THREE.Material) => {
+          const c = src.clone();
+          c.alphaHash = true;
+          c.transparent = false;
+          c.opacity = 1;
+          c.needsUpdate = true;
+          mats.push(c);
+          return c;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneOne) : cloneOne(mesh.material);
+      });
+    }
+    matsRef.current = mats;
+    return () => {
+      mats.forEach((m) => m.dispose());
+      matsRef.current = [];
+    };
+  }, [inst]);
+  return matsRef;
+}
+
+function setFadeOpacity(mats: THREE.Material[], fade: number) {
+  for (const m of mats) m.opacity = fade;
+}
+
+function setInstanceFade(mesh: THREE.InstancedMesh | null, index: number, fade: number) {
+  const attr = mesh?.geometry.getAttribute(FADE_ATTR) as THREE.InstancedBufferAttribute | undefined;
+  if (attr && index < attr.count) attr.setX(index, fade);
+}
 
 function GlbVehicleSlot({
   name,
@@ -178,6 +271,7 @@ function GlbVehicleSlot({
   loadedRef: React.MutableRefObject<boolean>;
 }) {
   const inst = useYatraSpawn(name, { castShadow: true });
+  const fadeMats = useFadeMaterials(inst);
   useEffect(() => {
     loadedRef.current = Boolean(inst);
     return () => { loadedRef.current = false; };
@@ -186,8 +280,10 @@ function GlbVehicleSlot({
   useFrame((_, delta) => {
     if (!inst) return;
     const pose = poseRef.current;
-    inst.object.visible = pose.active;
-    if (!pose.active) return;
+    const fade = pose.active ? pose.fade : 0;
+    inst.object.visible = fade > 0.02 && fadeMats.current.length > 0;
+    if (!inst.object.visible) return;
+    setFadeOpacity(fadeMats.current, fade);
     inst.object.position.set(pose.x, pose.y, pose.z);
     inst.object.rotation.set(0, pose.yaw, 0);
     inst.update(Math.min(delta, 0.05), pose.speed);
@@ -207,6 +303,7 @@ function GlbActorSlot({
   loadedRef: React.MutableRefObject<boolean>;
 }) {
   const inst = useYatraSpawn(name, { castShadow: true, initialClip: 'idle' });
+  const fadeMats = useFadeMaterials(inst);
   useEffect(() => {
     loadedRef.current = Boolean(inst);
     return () => { loadedRef.current = false; };
@@ -215,8 +312,10 @@ function GlbActorSlot({
   useFrame((state, delta) => {
     if (!inst) return;
     const pose = poseRef.current;
-    inst.object.visible = pose.active;
-    if (!pose.active) return;
+    const fade = pose.active ? pose.fade : 0;
+    inst.object.visible = fade > 0.02 && fadeMats.current.length > 0;
+    if (!inst.object.visible) return;
+    setFadeOpacity(fadeMats.current, fade);
     const hasWalk = inst.meta.animations.includes('walk');
     const moving = Math.abs(pose.speed) > 0.12;
     const bob = moving && !hasWalk ? Math.abs(Math.sin(state.clock.elapsedTime * 6.5 + pose.z)) * 0.045 : 0;
@@ -344,6 +443,7 @@ export default function Life({
       const nodeKey = ([x, z]: [number, number]) => `${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`;
       const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
       const entry: Path = {
+        id: `${road.id}:${nodeKey(pts[0])}:${nodeKey(pts[pts.length - 1])}`,
         pts, cum, total, width, highway, motorable, pedestrianFriendly, oneway,
         speedLimit: speedTierFor(highway),
         minX, minZ, maxX, maxZ, curve,
@@ -399,7 +499,7 @@ export default function Life({
   }, [roads, toLocal, widthOf]);
 
   const walkers = useMemo(() => Array.from({ length: WALKERS }, (_, i) => ({
-    path: 0, s: 0, dir: i % 2 ? 1 : -1, speed: 0.78 + hash01(i * 3.7) * 0.6,
+    path: 0, pathId: '', initialized: false, s: 0, dir: i % 2 ? 1 : -1, yaw: Number.NaN, speed: 0.78 + hash01(i * 3.7) * 0.6,
     lateral: (hash01(i * 9.1) > 0.5 ? 1 : -1) * (1.2 + hash01(i * 5.3) * 0.7),
     dodge: 0, phase: hash01(i * 7.3) * 6.28, h: 0.92 + hash01(i * 4.1) * 0.14,
   })), []);
@@ -407,7 +507,7 @@ export default function Life({
   const vehicles = useMemo(() => Array.from({ length: VEHICLES }, (_, i) => {
     const type = VEHICLE_TYPES[i % VEHICLE_TYPES.length];
     return {
-      path: 0, s: 0, dir: i % 2 ? 1 : -1, speed: 0,
+      path: 0, pathId: '', initialized: false, s: 0, dir: i % 2 ? 1 : -1, yaw: Number.NaN, speed: 0,
       cruiseFactor: 0.72 + hash01(i * 6.3) * 0.42,
       type,
       slot: VEHICLE_TYPES.slice(0, i).filter((t) => t === type).length,
@@ -417,12 +517,14 @@ export default function Life({
 
   const dogs = useMemo(() => Array.from({ length: DOGS }, (_, i) => ({
     x: plaza[0] + (hash01(i * 3.3) - 0.5) * 30, z: plaza[1] + (hash01(i * 8.9) - 0.5) * 30,
-    tx: plaza[0], tz: plaza[1], yaw: hash01(i) * 6.28, pause: hash01(i * 5) * 3, phase: i * 1.7, moving: false, spawned: false,
+    tx: plaza[0], tz: plaza[1], yaw: hash01(i) * 6.28, pause: hash01(i * 5) * 3, phase: i * 1.7,
+    moving: false, spawned: false, retiring: false, respawns: 0, fade: 0,
   })), [plaza]);
 
   const cows = useMemo(() => Array.from({ length: COWS }, (_, i) => ({
     x: plaza[0] + (hash01(i * 4.3) - 0.5) * 26, z: plaza[1] + (hash01(i * 9.4) - 0.5) * 26,
-    tx: plaza[0], tz: plaza[1], yaw: hash01(i * 2.1) * 6.28, phase: i * 2.4, pause: hash01(i * 5.7) * 2, moving: false, spawned: false,
+    tx: plaza[0], tz: plaza[1], yaw: hash01(i * 2.1) * 6.28, phase: i * 2.4, pause: hash01(i * 5.7) * 2,
+    moving: false, spawned: false, retiring: false, respawns: 0, fade: 0,
   })), [plaza]);
 
   const pigeons = useMemo(() => Array.from({ length: PIGEONS_GROUND }, (_, i) => ({
@@ -434,7 +536,7 @@ export default function Life({
     hop: hash01(i * 11.3) > 0.8,
     shade: ['#8a8f98', '#6e747e', '#a8adb4', '#7d7468'][i % 4],
     fleeHeight: 0,
-    spawned: false,
+    spawned: false, retiring: false, respawns: 0, fade: 0,
   })), [plaza]);
 
   const flyers = useMemo(() => Array.from({ length: PIGEONS_FLY }, (_, i) => ({
@@ -445,34 +547,22 @@ export default function Life({
   })), []);
 
   // Mutable pose refs for the pooled GLB models (zero React re-renders per frame).
-  const vehicleGlbPoses = useMemo(
-    () => Array.from({ length: VEHICLES }, () => ({ current: { active: false, x: 0, y: -100, z: 0, yaw: 0, speed: 0 } })),
-    [],
-  );
+  const vehicleGlbPoses = useMemo(() => Array.from({ length: VEHICLES }, newSlotPose), []);
   const vehicleGlbLoaded = useMemo(
     () => Array.from({ length: VEHICLES }, () => ({ current: false })),
     [],
   );
-  const walkerGlbPoses = useMemo(
-    () => Array.from({ length: WALKERS }, () => ({ current: { active: false, x: 0, y: -100, z: 0, yaw: 0, speed: 0 } })),
-    [],
-  );
+  const walkerGlbPoses = useMemo(() => Array.from({ length: WALKERS }, newSlotPose), []);
   const walkerGlbLoaded = useMemo(
     () => Array.from({ length: WALKERS }, () => ({ current: false })),
     [],
   );
-  const cowGlbPoses = useMemo(
-    () => Array.from({ length: COWS }, () => ({ current: { active: false, x: 0, y: -100, z: 0, yaw: 0, speed: 0 } })),
-    [],
-  );
+  const cowGlbPoses = useMemo(() => Array.from({ length: COWS }, newSlotPose), []);
   const cowGlbLoaded = useMemo(
     () => Array.from({ length: COWS }, () => ({ current: false })),
     [],
   );
-  const dogGlbPoses = useMemo(
-    () => Array.from({ length: DOGS }, () => ({ current: { active: false, x: 0, y: -100, z: 0, yaw: 0, speed: 0 } })),
-    [],
-  );
+  const dogGlbPoses = useMemo(() => Array.from({ length: DOGS }, newSlotPose), []);
   const dogGlbLoaded = useMemo(
     () => Array.from({ length: DOGS }, () => ({ current: false })),
     [],
@@ -496,17 +586,60 @@ export default function Life({
       return { p, i, ...best };
     }).filter(({ p, distance }) => p.total > 30 && distance < 115).sort((a, b) => a.distance - b.distance);
 
+    const walkById = new Map(walkPaths.map((p, i) => [p.id, i]));
+    const motorById = new Map(motorPaths.map((p, i) => [p.id, i]));
+
     walkers.forEach((w, i) => {
+      if (w.initialized) {
+        // Keep the same path across road/chunk reloads instead of teleporting everyone.
+        const same = walkById.get(w.pathId);
+        if (same !== undefined) {
+          w.path = same;
+          w.s = THREE.MathUtils.clamp(w.s, 2, Math.max(2, walkPaths[same].total - 2));
+        } else {
+          const prev = lifeRef.current.walkers[i];
+          const [wx, wz] = prev && prev.x < 1e8 ? [prev.x, prev.z] : [px, pz];
+          const near = closestPointOnPaths(walkPaths, wx, wz);
+          w.path = near.index;
+          w.pathId = walkPaths[near.index].id;
+          w.s = THREE.MathUtils.clamp(near.s, 2, Math.max(2, walkPaths[near.index].total - 2));
+        }
+        return;
+      }
       // Strongly prefer genuine footway/pedestrian paths when available near spawn.
       const pick = walkPaths[Math.floor(hash01(i * 13.7) * walkPaths.length) % walkPaths.length];
       w.path = walkPaths.indexOf(pick);
+      w.pathId = pick.id;
+      w.initialized = true;
       w.s = pick.total * (0.15 + hash01(i * 3.3) * 0.7);
     });
     vehicles.forEach((v, i) => {
+      if (v.initialized) {
+        const same = motorById.get(v.pathId);
+        if (same !== undefined) {
+          v.path = same;
+          v.pathId = motorPaths[same].id;
+          const p = motorPaths[same];
+          if (p.oneway !== 0) v.dir = p.oneway;
+          v.s = THREE.MathUtils.clamp(v.s, 4.2, Math.max(4.2, p.total - 4.2));
+        } else {
+          const prev = lifeRef.current.traffic[i];
+          const [vx, vz] = prev && prev.x < 1e8 ? [prev.x, prev.z] : [px, pz];
+          const near = closestPointOnPaths(motorPaths, vx, vz);
+          const np = motorPaths[near.index];
+          v.path = near.index;
+          v.pathId = np.id;
+          if (np.oneway !== 0) v.dir = np.oneway;
+          v.s = THREE.MathUtils.clamp(near.s, 4.2, Math.max(4.2, np.total - 4.2));
+        }
+        return;
+      }
       const src = roadPaths.length
         ? roadPaths[(i * 3 + Math.floor(i / 6)) % roadPaths.length]
         : { i: 0, s: motorPaths[0].total / 2 };
       v.path = src.i;
+      v.pathId = motorPaths[v.path].id;
+      v.initialized = true;
       const p = motorPaths[v.path];
       v.dir = p.oneway !== 0 ? p.oneway : (i % 2 ? 1 : -1);
       // Space vehicles cleanly along each road so none spawn stacked inside each other.
@@ -515,7 +648,7 @@ export default function Life({
       v.s = THREE.MathUtils.clamp(src.s + slotOffset * v.dir, 6, Math.max(7, p.total - 6));
       v.speed = p.speedLimit * 0.4;
     });
-  }, [motorPaths, walkPaths, walkers, vehicles]);
+  }, [motorPaths, walkPaths, walkers, vehicles, lifeRef]);
 
   const bodyRef = useRef<THREE.InstancedMesh>(null);
   const headRef = useRef<THREE.InstancedMesh>(null);
@@ -540,6 +673,34 @@ export default function Life({
   const pigBeakRef = useRef<THREE.InstancedMesh>(null);
   const flyRef = useRef<THREE.InstancedMesh>(null);
   const flyWingRef = useRef<THREE.InstancedMesh>(null);
+  const groupRef = useRef<THREE.Group>(null);
+  const fadeMeshesRef = useRef<THREE.InstancedMesh[]>([]);
+  const walkerSlotMap = useRef<Array<number | null>>(Array(MAX_GLB_WALKERS).fill(null));
+
+  useEffect(() => {
+    const meshes: THREE.InstancedMesh[] = [];
+    groupRef.current?.traverse((obj) => {
+      const mesh = obj as THREE.InstancedMesh;
+      if (!mesh.isInstancedMesh) return;
+      meshes.push(mesh);
+      const count = mesh.instanceMatrix.count;
+      const existing = mesh.geometry.getAttribute(FADE_ATTR) as THREE.InstancedBufferAttribute | undefined;
+      if (!existing || existing.count < count) {
+        const arr = new Float32Array(count);
+        arr.fill(1);
+        mesh.geometry.setAttribute(FADE_ATTR, new THREE.InstancedBufferAttribute(arr, 1));
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        m.alphaHash = true;
+        m.transparent = false;
+        m.onBeforeCompile = patchFadeShader;
+        m.customProgramCacheKey = () => FADE_CACHE_KEY;
+        m.needsUpdate = true;
+      }
+    });
+    fadeMeshesRef.current = meshes;
+  }, [motorPaths.length > 0]);
 
   const nearbyIntersections = useMemo(() => {
     const [px, pz] = playerLocalRef.current;
@@ -588,24 +749,59 @@ export default function Life({
     playerLocalRef.current = playerLocal;
     const D = dummy;
     const hornRecent = performance.now() - gameEvents.hornPulseAt < 2500;
+    const hideInstance = (mesh: THREE.InstancedMesh | null, index: number) => {
+      if (!mesh) return;
+      D.position.set(0, -100, 0);
+      D.scale.setScalar(0.001);
+      D.updateMatrix();
+      mesh.setMatrixAt(index, D.matrix);
+      setInstanceFade(mesh, index, 0);
+    };
+    const flushFades = () => {
+      for (const mesh of fadeMeshesRef.current) {
+        const attr = mesh.geometry.getAttribute(FADE_ATTR) as THREE.InstancedBufferAttribute | undefined;
+        if (attr) attr.needsUpdate = true;
+      }
+    };
 
     // 1) Walkers (prefer real footways/pedestrian paths, dodge player & horn).
-    //    Re-rank by distance so the closest walkers always claim GLB slots.
-    const walkerDists: Array<{ i: number; d: number }> = [];
-    walkers.forEach((w, i) => {
-      const path = walkPaths[w.path % walkPaths.length];
-      const at = pointAt(path, w.s);
-      const nx = -at.dz, nz = at.dx;
-      const baseOffset = path.motorable ? path.width / 2 + w.lateral : (w.lateral > 0 ? 0.5 : -0.5);
-      const d = Math.hypot(at.x + nx * baseOffset - playerLocal[0], at.z + nz * baseOffset - playerLocal[1]);
-      walkerDists.push({ i, d });
-    });
-    walkerDists.sort((a, b) => a.d - b.d);
-    const walkerSlotMap = new Map<number, number>();
+    //    GLB slots are assigned with hysteresis so characters keep their identity
+    //    and GLB / instanced fallback crossfade smoothly via dithered opacity.
     for (let s = 0; s < MAX_GLB_WALKERS; s++) walkerGlbPoses[s].current.active = false;
-    walkerDists.slice(0, MAX_GLB_WALKERS).forEach((entry, slot) => {
-      walkerSlotMap.set(entry.i, slot);
+    const walkerNearby = walkers.map((w) => {
+      const p = walkPaths[w.path % walkPaths.length];
+      const at = pointAt(p, w.s);
+      const nx = -at.dz, nz = at.dx;
+      const baseOffset = p.motorable ? p.width / 2 + w.lateral : (w.lateral > 0 ? 0.5 : -0.5);
+      return Math.hypot(at.x + nx * baseOffset - playerLocal[0], at.z + nz * baseOffset - playerLocal[1]);
     });
+    const slots = walkerSlotMap.current;
+    const occupants = new Set<number>();
+    for (let s = 0; s < MAX_GLB_WALKERS; s++) {
+      const wi = slots[s];
+      if (wi !== null && walkerNearby[wi] < GLB_WALKER_RADIUS + 10) occupants.add(wi);
+      else if (wi !== null) {
+        slots[s] = null;
+        walkerGlbPoses[s].current.active = false;
+        walkerGlbPoses[s].current.fade = 0;
+        walkerGlbPoses[s].current.blend = 0;
+      }
+    }
+    if (!lowPower) {
+      const waiting = walkerNearby
+        .map((d, wi) => ({ d, wi }))
+        .filter(({ d, wi }) => d < GLB_WALKER_RADIUS && !occupants.has(wi))
+        .sort((a, b) => a.d - b.d);
+      let c = 0;
+      for (let s = 0; s < MAX_GLB_WALKERS && c < waiting.length; s++) {
+        if (slots[s] === null) {
+          slots[s] = waiting[c++].wi;
+          occupants.add(slots[s]!);
+        }
+      }
+    }
+    const walkerSlotFor = new Map<number, number>();
+    slots.forEach((wi, s) => { if (wi !== null) walkerSlotFor.set(wi, s); });
 
     walkers.forEach((w, i) => {
       const path = walkPaths[w.path % walkPaths.length];
@@ -619,12 +815,18 @@ export default function Life({
       const playerDx = baseX - playerLocal[0], playerDz = baseZ - playerLocal[1];
       const playerDistance = Math.hypot(playerDx, playerDz);
 
-      if (playerDistance > ACTIVE_RADIUS) {
+      const distFade = distanceFade(playerDistance, ACTIVE_RADIUS - 14, 14);
+      const slotIdx = walkerSlotFor.get(i);
+      const pose = slotIdx !== undefined ? walkerGlbPoses[slotIdx].current : null;
+      if (distFade < 0.02) {
         lifeRef.current.walkers[i].x = 1e9; lifeRef.current.walkers[i].z = 1e9;
-        if (bodyRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
-        if (headRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
-        if (legRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); legRef.current.setMatrixAt(i * 2 + side, D.matrix); }
-        if (armRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); armRef.current.setMatrixAt(i * 2 + side, D.matrix); }
+        if (pose) { pose.active = false; pose.fade = 0; pose.blend = 0; }
+        hideInstance(bodyRef.current, i);
+        hideInstance(headRef.current, i);
+        for (let side = 0; side < 2; side++) {
+          hideInstance(legRef.current, i * 2 + side);
+          hideInstance(armRef.current, i * 2 + side);
+        }
         return;
       }
 
@@ -643,35 +845,50 @@ export default function Life({
         else if (!collides(at.x, at.z, 0.45)) { wx = at.x; wz = at.z; }
         else {
           lifeRef.current.walkers[i].x = 1e9; lifeRef.current.walkers[i].z = 1e9;
-          if (bodyRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
-          if (headRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
-          if (legRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); legRef.current.setMatrixAt(i * 2 + side, D.matrix); }
-          if (armRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); armRef.current.setMatrixAt(i * 2 + side, D.matrix); }
+          if (pose) { pose.active = false; pose.fade = 0; }
+          hideInstance(bodyRef.current, i);
+          hideInstance(headRef.current, i);
+          for (let side = 0; side < 2; side++) {
+            hideInstance(legRef.current, i * 2 + side);
+            hideInstance(armRef.current, i * 2 + side);
+          }
           return;
         }
       }
-      const yaw = Math.atan2(at.dx * w.dir, at.dz * w.dir);
+      const targetYaw = Math.atan2(at.dx * w.dir, at.dz * w.dir);
+      w.yaw = Number.isFinite(w.yaw) ? dampAngle(w.yaw, targetYaw, 10, dt) : targetYaw;
+      const yaw = w.yaw;
       const gy = groundY(wx, wz);
-      lifeRef.current.walkers[i].x = wx; lifeRef.current.walkers[i].z = wz;
+      if (distFade > 0.35) { lifeRef.current.walkers[i].x = wx; lifeRef.current.walkers[i].z = wz; }
+      else { lifeRef.current.walkers[i].x = 1e9; lifeRef.current.walkers[i].z = 1e9; }
 
-      const slotIdx = walkerSlotMap.get(i);
-      const useGlb = !lowPower && slotIdx !== undefined && walkerGlbLoaded[slotIdx].current && playerDistance < GLB_WALKER_RADIUS;
-      if (useGlb && slotIdx !== undefined) {
-        walkerGlbPoses[slotIdx].current.active = true;
-        walkerGlbPoses[slotIdx].current.x = wx;
-        walkerGlbPoses[slotIdx].current.y = gy;
-        walkerGlbPoses[slotIdx].current.z = wz;
-        walkerGlbPoses[slotIdx].current.yaw = yaw;
-        walkerGlbPoses[slotIdx].current.speed = w.speed;
-        if (bodyRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
-        if (headRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
-        if (legRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); legRef.current.setMatrixAt(i * 2 + side, D.matrix); }
-        if (armRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); armRef.current.setMatrixAt(i * 2 + side, D.matrix); }
+      const glbWanted = !lowPower && slotIdx !== undefined && walkerGlbLoaded[slotIdx].current && playerDistance < GLB_WALKER_RADIUS;
+      if (pose) {
+        pose.blend = THREE.MathUtils.damp(pose.blend, glbWanted ? 1 : 0, 8, dt);
+        pose.active = true;
+        pose.fade = distFade * pose.blend;
+        pose.x = wx; pose.y = gy; pose.z = wz;
+        pose.yaw = yaw; pose.speed = w.speed;
+      }
+      const instFade = distFade * (1 - (pose?.blend ?? 0));
+      if (instFade < 0.02) {
+        hideInstance(bodyRef.current, i);
+        hideInstance(headRef.current, i);
+        for (let side = 0; side < 2; side++) {
+          hideInstance(legRef.current, i * 2 + side);
+          hideInstance(armRef.current, i * 2 + side);
+        }
         return;
       }
 
+      setInstanceFade(bodyRef.current, i, instFade);
+      setInstanceFade(headRef.current, i, instFade);
+      for (let side = 0; side < 2; side++) {
+        setInstanceFade(legRef.current, i * 2 + side, instFade);
+        setInstanceFade(armRef.current, i * 2 + side, instFade);
+      }
       const bob = Math.abs(Math.sin(t * 5.2 * w.speed + w.phase)) * 0.05;
-      if (bodyRef.current) { D.position.set(wx, gy + 1.08 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.set(w.h, w.h, w.h); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
+      if (bodyRef.current) { D.position.set(wx, gy + 1.08 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
       if (headRef.current) { D.position.set(wx, gy + 1.68 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
       if (legRef.current) {
         const swing = Math.sin(t * 5.2 * w.speed + w.phase) * 0.55;
@@ -795,9 +1012,11 @@ export default function Life({
         }
         if (best && bestScore > -0.4) {
           v.path = best.pathIndex;
+          v.pathId = motorPaths[v.path].id;
           path = motorPaths[v.path];
           v.dir = best.atStart ? 1 : -1;
-          v.s = best.atStart ? 4.2 : Math.max(4.2, path.total - 4.2);
+          // Keep continuity at the junction instead of snapping 4 m down the new road.
+          v.s = THREE.MathUtils.clamp(closestPointOnPaths([path], x, z).s, 2.5, Math.max(2.5, path.total - 2.5));
         } else {
           v.s = reachedEnd ? Math.max(4.2, path.total - 4.2) : 4.2;
           if (path.oneway === 0) v.dir *= -1;
@@ -809,118 +1028,155 @@ export default function Life({
       x = at.x - at.dz * lane * (v.dir > 0 ? -1 : 1);
       z = at.z + at.dx * lane * (v.dir > 0 ? -1 : 1);
       const toPlayer = Math.hypot(x - playerLocal[0], z - playerLocal[1]);
-      if (toPlayer > ACTIVE_RADIUS) {
+      const distFade = distanceFade(toPlayer, ACTIVE_RADIUS - 14, 14);
+      const pose = vehicleGlbPoses[i].current;
+      const mesh = vehicleRefs.current[v.type];
+      if (distFade < 0.02) {
         lifeRef.current.traffic[i].x = 1e9; lifeRef.current.traffic[i].z = 1e9;
-        vehicleGlbPoses[i].current.active = false;
-        const mesh = vehicleRefs.current[v.type];
-        if (mesh) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); mesh.setMatrixAt(v.slot, D.matrix); }
+        pose.active = false; pose.fade = 0; pose.blend = 0;
+        hideInstance(mesh, v.slot);
         return;
       }
-      const yaw = Math.atan2(at.dx * v.dir, at.dz * v.dir);
+      const targetYaw = Math.atan2(at.dx * v.dir, at.dz * v.dir);
+      v.yaw = Number.isFinite(v.yaw) ? dampAngle(v.yaw, targetYaw, 8, dt) : targetYaw;
+      const yaw = v.yaw;
       const gy = groundY(x, z);
-      lifeRef.current.traffic[i].x = x; lifeRef.current.traffic[i].z = z;
+      if (distFade > 0.35) { lifeRef.current.traffic[i].x = x; lifeRef.current.traffic[i].z = z; }
+      else { lifeRef.current.traffic[i].x = 1e9; lifeRef.current.traffic[i].z = 1e9; }
 
-      const useGlb = !lowPower && vehicleGlbLoaded[i].current && toPlayer < GLB_VEHICLE_RADIUS;
-      vehicleGlbPoses[i].current.active = useGlb;
-      const mesh = vehicleRefs.current[v.type];
-      if (useGlb) {
-        vehicleGlbPoses[i].current.x = x;
-        vehicleGlbPoses[i].current.y = gy + 0.075;
-        vehicleGlbPoses[i].current.z = z;
-        vehicleGlbPoses[i].current.yaw = yaw;
-        vehicleGlbPoses[i].current.speed = v.speed;
-        if (mesh) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); mesh.setMatrixAt(v.slot, D.matrix); }
+      const useGlb = !lowPower && i < MAX_GLB_VEHICLES && vehicleGlbLoaded[i].current && toPlayer < GLB_VEHICLE_RADIUS;
+      pose.blend = THREE.MathUtils.damp(pose.blend, useGlb ? 1 : 0, 8, dt);
+      pose.active = true;
+      pose.fade = distFade * pose.blend;
+      pose.x = x; pose.y = gy + 0.075; pose.z = z;
+      pose.yaw = yaw; pose.speed = v.speed;
+      const instFade = distFade * (1 - pose.blend);
+      if (instFade < 0.02) {
+        hideInstance(mesh, v.slot);
       } else if (mesh) {
+        setInstanceFade(mesh, v.slot, instFade);
         D.position.set(x, gy + 0.075, z); D.rotation.set(0, yaw, 0); D.scale.setScalar(1); D.updateMatrix();
         mesh.setMatrixAt(v.slot, D.matrix);
       }
     });
     vehicleRefs.current.forEach((mesh) => { if (mesh) mesh.instanceMatrix.needsUpdate = true; });
 
-    // 3) Dogs (safe spawn off roads/buildings/steep hills + smooth turning to stop spinning)
+    // 3) Dogs (safe spawn off roads/buildings/steep hills; fade out before relocating)
+    const hideDog = (i: number) => {
+      dogGlbPoses[i].current.active = false;
+      dogGlbPoses[i].current.fade = 0;
+      hideInstance(dogBodyRef.current, i);
+      hideInstance(dogHeadRef.current, i);
+      hideInstance(dogTailRef.current, i);
+      if (dogLegRef.current) for (let k = 0; k < 4; k++) hideInstance(dogLegRef.current, i * 4 + k);
+      lifeRef.current.dogs[i].x = 1e9; lifeRef.current.dogs[i].z = 1e9;
+    };
     dogs.forEach((d, i) => {
       const distFromPlayer = Math.hypot(d.x - playerLocal[0], d.z - playerLocal[1]);
-      if (!d.spawned || distFromPlayer > 82 || (collides && collides(d.x, d.z, 0.55)) || isOnMotorRoad(motorPaths, d.x, d.z, 0.5)) {
+      if (!d.spawned) {
         const avoid = [
-          ...dogs.filter((_, j) => j !== i).map((o) => ({ x: o.x, z: o.z, minD: 5.5 })),
-          ...cows.map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
+          ...dogs.filter((_, j) => j !== i && oVisible(dogs[j])).map((o) => ({ x: o.x, z: o.z, minD: 5.5 })),
+          ...cows.filter(oVisible).map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
         ];
-        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 12, 36, 0.8, i * 19.3 + t * 0.1, avoid);
+        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 12, 36, 0.8, i * 19.3 + d.respawns * 7.31, avoid);
+        d.respawns++;
         if (spot.ok) {
           d.x = spot.x; d.z = spot.z;
           d.tx = spot.x; d.tz = spot.z;
           d.pause = 0.8 + hash01(i * 5.1) * 2.2;
-          d.moving = false;
-          d.spawned = true;
+          d.moving = false; d.retiring = false; d.spawned = true; d.fade = 0.001;
         } else {
-          lifeRef.current.dogs[i].x = 1e9; lifeRef.current.dogs[i].z = 1e9;
-          dogGlbPoses[i].current.active = false;
-          for (const ref of [dogBodyRef, dogHeadRef, dogTailRef]) {
-            if (ref.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); ref.current.setMatrixAt(i, D.matrix); }
-          }
-          if (dogLegRef.current) for (let k = 0; k < 4; k++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); dogLegRef.current.setMatrixAt(i * 4 + k, D.matrix); }
+          hideDog(i);
           return;
         }
+      } else if (distFromPlayer > 82 || (collides && collides(d.x, d.z, 0.55)) || isOnMotorRoad(motorPaths, d.x, d.z, 0.5)) {
+        d.retiring = true;
+      }
+      if (d.retiring) {
+        d.fade = THREE.MathUtils.damp(d.fade, 0, 6, dt);
+        if (d.fade < 0.02) {
+          d.spawned = false; d.retiring = false;
+          hideDog(i);
+          return;
+        }
+      } else {
+        d.fade = THREE.MathUtils.damp(d.fade, 1, 5, dt);
       }
       const playerDistance = Math.hypot(d.x - playerLocal[0], d.z - playerLocal[1]);
-      if (playerDistance < (hornRecent ? 12 : 6.5) && playerDistance > 0.05) {
-        const awayX = (d.x - playerLocal[0]) / playerDistance;
-        const awayZ = (d.z - playerLocal[1]) / playerDistance;
-        d.tx = d.x + awayX * 9;
-        d.tz = d.z + awayZ * 9;
-        d.pause = 0;
-      }
-      if (d.pause > 0) {
-        d.pause -= dt;
-        d.moving = false;
-      } else {
-        const dx = d.tx - d.x, dz = d.tz - d.z, dist = Math.hypot(dx, dz);
-        if (dist < 1.4) {
-          const next = findSafeAnimalSpot(d.x, d.z, motorPaths, groundY, collides, 4, 14, 0.75, t * 0.37 + i * 9.7);
-          d.pause = 1.6 + hash01(t * 0.37 + i * 9) * 3.5;
-          d.tx = next.ok ? next.x : d.x;
-          d.tz = next.ok ? next.z : d.z;
+      const alpha = d.fade * distanceFade(playerDistance, 70, 12);
+      if (alpha < 0.02) { hideDog(i); return; }
+
+      if (!d.retiring) {
+        if (playerDistance < (hornRecent ? 12 : 6.5) && playerDistance > 0.05) {
+          const awayX = (d.x - playerLocal[0]) / playerDistance;
+          const awayZ = (d.z - playerLocal[1]) / playerDistance;
+          d.tx = d.x + awayX * 9;
+          d.tz = d.z + awayZ * 9;
+          d.pause = 0;
+        }
+        if (d.pause > 0) {
+          d.pause -= dt;
           d.moving = false;
         } else {
-          const speed = playerDistance < 10 ? 3.2 : 1.0;
-          const prevX = d.x, prevZ = d.z;
-          let nx = d.x + (dx / dist) * speed * dt;
-          let nz = d.z + (dz / dist) * speed * dt;
-          [nx, nz] = keepOffMotorRoads(motorPaths, nx, nz);
-          const moved = Math.hypot(nx - prevX, nz - prevZ);
-          const blocked = (collides && collides(nx, nz, 0.6)) || groundSlopeAt(groundY, nx, nz) > 0.4 || moved < speed * dt * 0.25;
-          if (blocked) {
-            const next = findSafeAnimalSpot(d.x, d.z, motorPaths, groundY, collides, 4, 14, 0.75, t * 0.73 + i * 11.1);
+          const dx = d.tx - d.x, dz = d.tz - d.z, dist = Math.hypot(dx, dz);
+          if (dist < 1.4) {
+            const next = findSafeAnimalSpot(d.x, d.z, motorPaths, groundY, collides, 4, 14, 0.75, t * 0.37 + i * 9.7);
+            d.pause = 1.6 + hash01(t * 0.37 + i * 9) * 3.5;
             d.tx = next.ok ? next.x : d.x;
             d.tz = next.ok ? next.z : d.z;
-            d.pause = 1.2 + hash01(t + i * 3) * 2.0;
             d.moving = false;
           } else {
-            d.x = nx; d.z = nz;
-            d.yaw = dampAngle(d.yaw, Math.atan2(nx - prevX, nz - prevZ), 6.5, dt);
-            d.moving = true;
+            const speed = playerDistance < 10 ? 3.2 : 1.0;
+            const prevX = d.x, prevZ = d.z;
+            let nx = d.x + (dx / dist) * speed * dt;
+            let nz = d.z + (dz / dist) * speed * dt;
+            const [px2, pz2] = keepOffMotorRoads(motorPaths, nx, nz);
+            const pushDist = Math.hypot(px2 - nx, pz2 - nz);
+            nx = THREE.MathUtils.damp(nx, px2, 9, dt);
+            nz = THREE.MathUtils.damp(nz, pz2, 9, dt);
+            const blocked = (collides && collides(nx, nz, 0.6)) || groundSlopeAt(groundY, nx, nz) > 0.4 || pushDist > speed * dt * 1.5;
+            if (blocked) {
+              const next = findSafeAnimalSpot(d.x, d.z, motorPaths, groundY, collides, 4, 14, 0.75, t * 0.73 + i * 11.1);
+              d.tx = next.ok ? next.x : d.x;
+              d.tz = next.ok ? next.z : d.z;
+              d.pause = 1.2 + hash01(t + i * 3) * 2.0;
+              d.moving = false;
+            } else {
+              d.x = nx; d.z = nz;
+              d.yaw = dampAngle(d.yaw, Math.atan2(nx - prevX, nz - prevZ), 6.5, dt);
+              d.moving = true;
+            }
           }
         }
       }
       const gy = groundY(d.x, d.z);
-      lifeRef.current.dogs[i].x = d.x; lifeRef.current.dogs[i].z = d.z;
+      if (alpha > 0.5) { lifeRef.current.dogs[i].x = d.x; lifeRef.current.dogs[i].z = d.z; }
+      else { lifeRef.current.dogs[i].x = 1e9; lifeRef.current.dogs[i].z = 1e9; }
 
+      const pose = dogGlbPoses[i].current;
       const useGlb = !lowPower && dogGlbLoaded[i].current && playerDistance < GLB_WALKER_RADIUS;
-      dogGlbPoses[i].current.active = useGlb;
-      if (useGlb) {
-        dogGlbPoses[i].current.x = d.x; dogGlbPoses[i].current.y = gy; dogGlbPoses[i].current.z = d.z;
-        dogGlbPoses[i].current.yaw = d.yaw; dogGlbPoses[i].current.speed = d.moving ? 1 : 0;
-        if (dogBodyRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); dogBodyRef.current.setMatrixAt(i, D.matrix); }
-        if (dogHeadRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); dogHeadRef.current.setMatrixAt(i, D.matrix); }
-        if (dogTailRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); dogTailRef.current.setMatrixAt(i, D.matrix); }
-        if (dogLegRef.current) for (let k = 0; k < 4; k++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); dogLegRef.current.setMatrixAt(i * 4 + k, D.matrix); }
+      pose.blend = THREE.MathUtils.damp(pose.blend, useGlb ? 1 : 0, 8, dt);
+      pose.active = true;
+      pose.fade = alpha * pose.blend;
+      pose.x = d.x; pose.y = gy; pose.z = d.z;
+      pose.yaw = d.yaw; pose.speed = d.moving ? 1 : 0;
+      const instFade = alpha * (1 - pose.blend);
+      if (instFade < 0.02) {
+        hideInstance(dogBodyRef.current, i);
+        hideInstance(dogHeadRef.current, i);
+        hideInstance(dogTailRef.current, i);
+        if (dogLegRef.current) for (let k = 0; k < 4; k++) hideInstance(dogLegRef.current, i * 4 + k);
         return;
       }
+      setInstanceFade(dogBodyRef.current, i, instFade);
+      setInstanceFade(dogHeadRef.current, i, instFade);
+      setInstanceFade(dogTailRef.current, i, instFade);
+      for (let k = 0; k < 4; k++) setInstanceFade(dogLegRef.current, i * 4 + k, instFade);
 
       const sniff = d.pause > 0 ? 0.5 : 0;
       if (dogBodyRef.current) { D.position.set(d.x, gy + 0.43, d.z); D.rotation.set(0, d.yaw, 0); D.scale.set(0.37, 0.27, 0.68); D.updateMatrix(); dogBodyRef.current.setMatrixAt(i, D.matrix); }
       if (dogHeadRef.current) { D.position.set(d.x + Math.sin(d.yaw) * 0.42, gy + 0.5 - sniff * 0.18, d.z + Math.cos(d.yaw) * 0.42); D.rotation.set(sniff, d.yaw, 0); D.scale.set(0.23, 0.22, 0.27); D.updateMatrix(); dogHeadRef.current.setMatrixAt(i, D.matrix); }
-      if (dogTailRef.current) { D.position.set(d.x - Math.sin(d.yaw) * 0.38, gy + 0.55, d.z - Math.cos(d.yaw) * 0.38); D.rotation.set(0, d.yaw + Math.sin(t * 9 + d.phase) * 0.5, 0.8); D.scale.set(1, 1, 1); D.updateMatrix(); dogTailRef.current.setMatrixAt(i, D.matrix); }
+      if (dogTailRef.current) { D.position.set(d.x - Math.sin(d.yaw) * 0.38, gy + 0.55, d.z - Math.cos(d.yaw) * 0.38); D.rotation.set(0, d.yaw + Math.sin(t * 9 + d.phase) * 0.5, 0.8); D.scale.setScalar(1); D.updateMatrix(); dogTailRef.current.setMatrixAt(i, D.matrix); }
       if (dogLegRef.current) {
         const fx = Math.sin(d.yaw), fz = Math.cos(d.yaw), rx = Math.cos(d.yaw), rz = -Math.sin(d.yaw);
         [[-0.12, 0.2], [0.12, 0.2], [-0.12, -0.22], [0.12, -0.22]].forEach(([sx, sz], k) => {
@@ -934,98 +1190,134 @@ export default function Life({
     if (dogTailRef.current) dogTailRef.current.instanceMatrix.needsUpdate = true;
     if (dogLegRef.current) dogLegRef.current.instanceMatrix.needsUpdate = true;
 
-    // 4) Cows (safe spawn off roads/buildings/steep hills + smooth turning to stop spinning)
+    // 4) Cows (safe spawn off roads/buildings/steep hills; fade out before relocating)
+    const hideCow = (i: number) => {
+      cowGlbPoses[i].current.active = false;
+      cowGlbPoses[i].current.fade = 0;
+      for (const ref of [cowBodyRef, cowHeadRef, cowMuzzleRef]) hideInstance(ref.current, i);
+      for (let k = 0; k < 2; k++) {
+        hideInstance(cowEyeRef.current, i * 2 + k);
+        hideInstance(cowEarRef.current, i * 2 + k);
+        hideInstance(cowHornRef.current, i * 2 + k);
+      }
+      for (let k = 0; k < 4; k++) {
+        hideInstance(cowLegRef.current, i * 4 + k);
+        hideInstance(cowSpotRef.current, i * 4 + k);
+      }
+      lifeRef.current.cows[i].x = 1e9; lifeRef.current.cows[i].z = 1e9;
+    };
     cows.forEach((c, i) => {
       const distFromPlayer = Math.hypot(c.x - playerLocal[0], c.z - playerLocal[1]);
-      if (!c.spawned || distFromPlayer > 82 || (collides && collides(c.x, c.z, 0.95)) || isOnMotorRoad(motorPaths, c.x, c.z, 0.6)) {
+      if (!c.spawned) {
         const avoid = [
-          ...cows.filter((_, j) => j !== i).map((o) => ({ x: o.x, z: o.z, minD: 8.0 })),
-          ...dogs.map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
+          ...cows.filter((_, j) => j !== i && oVisible(cows[j])).map((o) => ({ x: o.x, z: o.z, minD: 8.0 })),
+          ...dogs.filter(oVisible).map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
         ];
-        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 16, 40, 1.25, i * 29.7 + t * 0.1 + 3, avoid);
+        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 16, 40, 1.25, i * 29.7 + c.respawns * 11.3 + 3, avoid);
+        c.respawns++;
         if (spot.ok) {
           c.x = spot.x; c.z = spot.z;
           c.tx = spot.x; c.tz = spot.z;
           c.pause = 1.2 + hash01(i * 7.3) * 2.5;
-          c.moving = false;
-          c.spawned = true;
+          c.moving = false; c.retiring = false; c.spawned = true; c.fade = 0.001;
         } else {
-          lifeRef.current.cows[i].x = 1e9; lifeRef.current.cows[i].z = 1e9;
-          cowGlbPoses[i].current.active = false;
-          for (const ref of [cowBodyRef, cowHeadRef, cowMuzzleRef]) {
-            if (ref.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); ref.current.setMatrixAt(i, D.matrix); }
-          }
-          for (const k of [0, 1]) {
-            if (cowEyeRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowEyeRef.current.setMatrixAt(i * 2 + k, D.matrix); }
-            if (cowEarRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowEarRef.current.setMatrixAt(i * 2 + k, D.matrix); }
-            if (cowHornRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowHornRef.current.setMatrixAt(i * 2 + k, D.matrix); }
-          }
-          for (let k = 0; k < 4; k++) {
-            if (cowLegRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowLegRef.current.setMatrixAt(i * 4 + k, D.matrix); }
-            if (cowSpotRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowSpotRef.current.setMatrixAt(i * 4 + k, D.matrix); }
-          }
+          hideCow(i);
           return;
         }
+      } else if (distFromPlayer > 82 || (collides && collides(c.x, c.z, 0.95)) || isOnMotorRoad(motorPaths, c.x, c.z, 0.6)) {
+        c.retiring = true;
+      }
+      if (c.retiring) {
+        c.fade = THREE.MathUtils.damp(c.fade, 0, 6, dt);
+        if (c.fade < 0.02) {
+          c.spawned = false; c.retiring = false;
+          hideCow(i);
+          return;
+        }
+      } else {
+        c.fade = THREE.MathUtils.damp(c.fade, 1, 5, dt);
       }
       const pd = Math.hypot(c.x - playerLocal[0], c.z - playerLocal[1]);
-      if (pd < (hornRecent ? 13 : 8) && pd > 0.05) {
-        c.tx = c.x + ((c.x - playerLocal[0]) / pd) * 10;
-        c.tz = c.z + ((c.z - playerLocal[1]) / pd) * 10;
-        c.pause = 0;
-      }
-      if (c.pause > 0) {
-        c.pause -= dt;
-        c.moving = false;
-      } else {
-        const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.hypot(dx, dz);
-        if (dist < 1.4) {
-          const next = findSafeAnimalSpot(c.x, c.z, motorPaths, groundY, collides, 4, 15, 1.15, t * 0.41 + i * 12.7);
-          c.pause = 2.0 + hash01(t + i * 4) * 3.5;
-          c.tx = next.ok ? next.x : c.x;
-          c.tz = next.ok ? next.z : c.z;
+      const alpha = c.fade * distanceFade(pd, 70, 12);
+      if (alpha < 0.02) { hideCow(i); return; }
+
+      if (!c.retiring) {
+        if (pd < (hornRecent ? 13 : 8) && pd > 0.05) {
+          c.tx = c.x + ((c.x - playerLocal[0]) / pd) * 10;
+          c.tz = c.z + ((c.z - playerLocal[1]) / pd) * 10;
+          c.pause = 0;
+        }
+        if (c.pause > 0) {
+          c.pause -= dt;
           c.moving = false;
         } else {
-          const speed = pd < 14 ? 1.8 : 0.52;
-          const prevX = c.x, prevZ = c.z;
-          let nx = c.x + (dx / dist) * speed * dt;
-          let nz = c.z + (dz / dist) * speed * dt;
-          [nx, nz] = keepOffMotorRoads(motorPaths, nx, nz);
-          const moved = Math.hypot(nx - prevX, nz - prevZ);
-          const blocked = (collides && collides(nx, nz, 1.0)) || groundSlopeAt(groundY, nx, nz) > 0.36 || moved < speed * dt * 0.25;
-          if (blocked) {
-            const next = findSafeAnimalSpot(c.x, c.z, motorPaths, groundY, collides, 4, 15, 1.15, t * 0.67 + i * 13.9);
+          const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.hypot(dx, dz);
+          if (dist < 1.4) {
+            const next = findSafeAnimalSpot(c.x, c.z, motorPaths, groundY, collides, 4, 15, 1.15, t * 0.41 + i * 12.7);
+            c.pause = 2.0 + hash01(t + i * 4) * 3.5;
             c.tx = next.ok ? next.x : c.x;
             c.tz = next.ok ? next.z : c.z;
-            c.pause = 1.6 + hash01(t + i * 5) * 2.5;
             c.moving = false;
           } else {
-            c.x = nx; c.z = nz;
-            c.yaw = dampAngle(c.yaw, Math.atan2(nx - prevX, nz - prevZ), 4.5, dt);
-            c.moving = true;
+            const speed = pd < 14 ? 1.8 : 0.52;
+            const prevX = c.x, prevZ = c.z;
+            let nx = c.x + (dx / dist) * speed * dt;
+            let nz = c.z + (dz / dist) * speed * dt;
+            const [px2, pz2] = keepOffMotorRoads(motorPaths, nx, nz);
+            const pushDist = Math.hypot(px2 - nx, pz2 - nz);
+            nx = THREE.MathUtils.damp(nx, px2, 9, dt);
+            nz = THREE.MathUtils.damp(nz, pz2, 9, dt);
+            const blocked = (collides && collides(nx, nz, 1.0)) || groundSlopeAt(groundY, nx, nz) > 0.36 || pushDist > speed * dt * 1.5;
+            if (blocked) {
+              const next = findSafeAnimalSpot(c.x, c.z, motorPaths, groundY, collides, 4, 15, 1.15, t * 0.67 + i * 13.9);
+              c.tx = next.ok ? next.x : c.x;
+              c.tz = next.ok ? next.z : c.z;
+              c.pause = 1.6 + hash01(t + i * 5) * 2.5;
+              c.moving = false;
+            } else {
+              c.x = nx; c.z = nz;
+              c.yaw = dampAngle(c.yaw, Math.atan2(nx - prevX, nz - prevZ), 4.5, dt);
+              c.moving = true;
+            }
           }
         }
       }
       const gy = groundY(c.x, c.z), bob = Math.sin(t * 2 + c.phase) * 0.025;
-      lifeRef.current.cows[i].x = c.x; lifeRef.current.cows[i].z = c.z;
+      if (alpha > 0.5) { lifeRef.current.cows[i].x = c.x; lifeRef.current.cows[i].z = c.z; }
+      else { lifeRef.current.cows[i].x = 1e9; lifeRef.current.cows[i].z = 1e9; }
 
+      const pose = cowGlbPoses[i].current;
       const useGlb = !lowPower && cowGlbLoaded[i].current && pd < GLB_VEHICLE_RADIUS;
-      cowGlbPoses[i].current.active = useGlb;
-      if (useGlb) {
-        cowGlbPoses[i].current.x = c.x; cowGlbPoses[i].current.y = gy; cowGlbPoses[i].current.z = c.z;
-        cowGlbPoses[i].current.yaw = c.yaw; cowGlbPoses[i].current.speed = c.moving ? 0.6 : 0;
-        for (const ref of [cowBodyRef, cowHeadRef, cowMuzzleRef]) {
-          if (ref.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); ref.current.setMatrixAt(i, D.matrix); }
-        }
-        for (const k of [0, 1]) {
-          if (cowEyeRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowEyeRef.current.setMatrixAt(i * 2 + k, D.matrix); }
-          if (cowEarRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowEarRef.current.setMatrixAt(i * 2 + k, D.matrix); }
-          if (cowHornRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowHornRef.current.setMatrixAt(i * 2 + k, D.matrix); }
+      pose.blend = THREE.MathUtils.damp(pose.blend, useGlb ? 1 : 0, 8, dt);
+      pose.active = true;
+      pose.fade = alpha * pose.blend;
+      pose.x = c.x; pose.y = gy; pose.z = c.z;
+      pose.yaw = c.yaw; pose.speed = c.moving ? 0.6 : 0;
+      const instFade = alpha * (1 - pose.blend);
+      if (instFade < 0.02) {
+        for (const ref of [cowBodyRef, cowHeadRef, cowMuzzleRef]) hideInstance(ref.current, i);
+        for (let k = 0; k < 2; k++) {
+          hideInstance(cowEyeRef.current, i * 2 + k);
+          hideInstance(cowEarRef.current, i * 2 + k);
+          hideInstance(cowHornRef.current, i * 2 + k);
         }
         for (let k = 0; k < 4; k++) {
-          if (cowLegRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowLegRef.current.setMatrixAt(i * 4 + k, D.matrix); }
-          if (cowSpotRef.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); cowSpotRef.current.setMatrixAt(i * 4 + k, D.matrix); }
+          hideInstance(cowLegRef.current, i * 4 + k);
+          hideInstance(cowSpotRef.current, i * 4 + k);
         }
         return;
+      }
+      setInstanceFade(cowBodyRef.current, i, instFade);
+      setInstanceFade(cowHeadRef.current, i, instFade);
+      setInstanceFade(cowMuzzleRef.current, i, instFade);
+      for (let k = 0; k < 2; k++) {
+        setInstanceFade(cowEyeRef.current, i * 2 + k, instFade);
+        setInstanceFade(cowEarRef.current, i * 2 + k, instFade);
+        setInstanceFade(cowHornRef.current, i * 2 + k, instFade);
+      }
+      for (let k = 0; k < 4; k++) {
+        setInstanceFade(cowLegRef.current, i * 4 + k, instFade);
+        setInstanceFade(cowSpotRef.current, i * 4 + k, instFade);
       }
 
       if (cowBodyRef.current) { D.position.set(c.x, gy + 0.76 + bob, c.z); D.rotation.set(0, c.yaw, 0); D.scale.set(0.61, 0.46, 0.86); D.updateMatrix(); cowBodyRef.current.setMatrixAt(i, D.matrix); }
@@ -1069,51 +1361,74 @@ export default function Life({
     if (cowHornRef.current) cowHornRef.current.instanceMatrix.needsUpdate = true;
 
     // 5) Pigeons (world-anchored flocks; safe flat ground spawn; smooth take-off/landing)
+    const hidePigeon = (i: number) => {
+      if (lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = 1e9; lifeRef.current.birds[i].z = 1e9; }
+      hideInstance(pigRef.current, i);
+      hideInstance(pigHeadRef.current, i);
+      hideInstance(pigBeakRef.current, i);
+      if (pigWingRef.current) for (let side = 0; side < 2; side++) hideInstance(pigWingRef.current, i * 2 + side);
+    };
     pigeons.forEach((p, i) => {
-      if (!p.spawned || Math.hypot(p.x - playerLocal[0], p.z - playerLocal[1]) > 75) {
-        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 8, 30, 0.55, i * 17.9 + t * 0.2);
+      const distFromPlayer = Math.hypot(p.x - playerLocal[0], p.z - playerLocal[1]);
+      if (!p.spawned) {
+        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 8, 30, 0.55, i * 17.9 + p.respawns * 5.9);
+        p.respawns++;
         if (spot.ok) {
-          p.x = spot.x; p.z = spot.z; p.fleeHeight = 0; p.spawned = true;
+          p.x = spot.x; p.z = spot.z; p.fleeHeight = 0; p.spawned = true; p.retiring = false; p.fade = 0.001;
         } else {
-          if (lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = 1e9; lifeRef.current.birds[i].z = 1e9; }
-          for (const ref of [pigRef, pigHeadRef, pigBeakRef]) {
-            if (ref.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); ref.current.setMatrixAt(i, D.matrix); }
-          }
-          if (pigWingRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); pigWingRef.current.setMatrixAt(i * 2 + side, D.matrix); }
+          hidePigeon(i);
           return;
         }
+      } else if (distFromPlayer > 75) {
+        p.retiring = true;
+      }
+      if (p.retiring) {
+        p.fade = THREE.MathUtils.damp(p.fade, 0, 6, dt);
+        if (p.fade < 0.02) {
+          p.spawned = false; p.retiring = false;
+          hidePigeon(i);
+          return;
+        }
+      } else {
+        p.fade = THREE.MathUtils.damp(p.fade, 1, 5, dt);
       }
       const pd = Math.hypot(p.x - playerLocal[0], p.z - playerLocal[1]);
-      const fleeRadius = hornRecent ? 14 : 7.5;
-      const frightened = pd < fleeRadius;
-      if (frightened && pd > 0.05) {
-        const fxOut = (p.x - playerLocal[0]) / pd;
-        const fzOut = (p.z - playerLocal[1]) / pd;
-        p.x += fxOut * 4.5 * dt;
-        p.z += fzOut * 4.5 * dt;
-        p.yaw = Math.atan2(fxOut, fzOut);
-        p.fleeHeight = THREE.MathUtils.damp(p.fleeHeight, 2.8 + Math.sin(t * 4 + p.phase) * 0.4, 3.2, dt);
-      } else {
-        [p.x, p.z] = keepOffMotorRoads(motorPaths, p.x, p.z);
-        p.fleeHeight = THREE.MathUtils.damp(p.fleeHeight, 0, 2.4, dt);
-      }
+      const alpha = p.fade * distanceFade(pd, 63, 12);
+      if (alpha < 0.02) { hidePigeon(i); return; }
 
-      if (p.fleeHeight < 0.25 && collides && collides(p.x, p.z, 0.5)) {
-        if (lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = 1e9; lifeRef.current.birds[i].z = 1e9; }
-        for (const ref of [pigRef, pigHeadRef, pigBeakRef]) {
-          if (ref.current) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); ref.current.setMatrixAt(i, D.matrix); }
+      if (!p.retiring) {
+        const fleeRadius = hornRecent ? 14 : 7.5;
+        const frightened = pd < fleeRadius;
+        if (frightened && pd > 0.05) {
+          const fxOut = (p.x - playerLocal[0]) / pd;
+          const fzOut = (p.z - playerLocal[1]) / pd;
+          p.x += fxOut * 4.5 * dt;
+          p.z += fzOut * 4.5 * dt;
+          p.yaw = Math.atan2(fxOut, fzOut);
+          p.fleeHeight = THREE.MathUtils.damp(p.fleeHeight, 2.8 + Math.sin(t * 4 + p.phase) * 0.4, 3.2, dt);
+        } else {
+          const [px2, pz2] = keepOffMotorRoads(motorPaths, p.x, p.z);
+          p.x = THREE.MathUtils.damp(p.x, px2, 9, dt);
+          p.z = THREE.MathUtils.damp(p.z, pz2, 9, dt);
+          p.fleeHeight = THREE.MathUtils.damp(p.fleeHeight, 0, 2.4, dt);
         }
-        if (pigWingRef.current) for (let side = 0; side < 2; side++) { D.position.set(0, -100, 0); D.scale.setScalar(0.001); D.updateMatrix(); pigWingRef.current.setMatrixAt(i * 2 + side, D.matrix); }
-        return;
+        if (p.fleeHeight < 0.25 && collides && collides(p.x, p.z, 0.5)) {
+          p.retiring = true;
+        }
       }
 
       const gy = groundY(p.x, p.z);
       const airFactor = THREE.MathUtils.clamp(p.fleeHeight / 1.4, 0, 1);
       const peck = airFactor < 0.1 ? Math.max(0, Math.sin(t * 2.2 + p.phase * 3)) * 0.35 : 0;
       const hop = p.hop && airFactor < 0.1 ? Math.max(0, Math.sin(t * 1.1 + p.phase * 5)) * 0.08 : 0;
-      if (lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = p.x; lifeRef.current.birds[i].z = p.z; }
+      if (alpha > 0.5 && lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = p.x; lifeRef.current.birds[i].z = p.z; }
+      else if (lifeRef.current.birds[i]) { lifeRef.current.birds[i].x = 1e9; lifeRef.current.birds[i].z = 1e9; }
       const py = gy + 0.14 + hop + p.fleeHeight;
       const yaw = p.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      setInstanceFade(pigRef.current, i, alpha);
+      setInstanceFade(pigHeadRef.current, i, alpha);
+      setInstanceFade(pigBeakRef.current, i, alpha);
+      for (let side = 0; side < 2; side++) setInstanceFade(pigWingRef.current, i * 2 + side, alpha);
       if (pigRef.current) { D.position.set(p.x, py, p.z); D.rotation.set(peck, yaw, 0); D.scale.set(1, 0.72, 1.35); D.updateMatrix(); pigRef.current.setMatrixAt(i, D.matrix); }
       if (pigHeadRef.current) { D.position.set(p.x + fx * 0.19, py + 0.1 - peck * 0.1, p.z + fz * 0.19); D.rotation.set(peck, yaw, 0); D.scale.set(0.9, 0.82, 0.9); D.updateMatrix(); pigHeadRef.current.setMatrixAt(i, D.matrix); }
       if (pigWingRef.current) for (let side = 0; side < 2; side++) {
@@ -1122,7 +1437,8 @@ export default function Life({
         // Correctly rotate wing side offset along both X and Z axes!
         D.position.set(p.x + rx * 0.11 * sgn - fx * 0.02, py + 0.035, p.z + rz * 0.11 * sgn - fz * 0.02);
         D.rotation.set(0, yaw, sgn * flap);
-        D.scale.set(airFactor > 0.1 ? 1.15 : 0.65, 0.22, 1.05);
+        const wingScale = airFactor > 0.1 ? 1.15 : 0.65;
+        D.scale.set(wingScale, 0.22, 1.05);
         D.updateMatrix();
         pigWingRef.current.setMatrixAt(i * 2 + side, D.matrix);
       }
@@ -1162,6 +1478,7 @@ export default function Life({
     });
     if (flyRef.current) flyRef.current.instanceMatrix.needsUpdate = true;
     if (flyWingRef.current) flyWingRef.current.instanceMatrix.needsUpdate = true;
+    flushFades();
   });
 
   const im = (ref: React.RefObject<THREE.InstancedMesh | null>, count: number, children: React.ReactNode, shadow = false) => (
@@ -1169,7 +1486,7 @@ export default function Life({
   );
   if (!motorPaths.length) return null;
   return (
-    <group>
+    <group ref={groupRef}>
       {/* Crosswalks at mapped multi-way junctions; traffic signals ONLY where OSM tags them. */}
       {nearbyIntersections.map((junction) => (
         <group key={`junction-${junction.key}`}>
