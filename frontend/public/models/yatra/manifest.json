@@ -1173,5 +1173,2028 @@
   "triangles": 2368,
   "wheels": [],
   "animations": []
+ },
+ "bahal_gateway_arch": {
+  "file": "kathmandu/1_newari/bahal_gateway_arch.glb",
+  "category": "building",
+  "size_m": [
+   3.4,
+   4.17,
+   1.1
+  ],
+  "center": [
+   0.0,
+   2.085,
+   0.0
+  ],
+  "triangles": 360,
+  "wheels": [],
+  "animations": []
+ },
+ "bahal_house_3storey": {
+  "file": "kathmandu/1_newari/bahal_house_3storey.glb",
+  "category": "building",
+  "size_m": [
+   6.54,
+   6.01,
+   4.968
+  ],
+  "center": [
+   0.0,
+   3.005,
+   0.114
+  ],
+  "triangles": 9836,
+  "wheels": [],
+  "animations": []
+ },
+ "boundary_wall_oil_lamps": {
+  "file": "kathmandu/1_newari/boundary_wall_oil_lamps.glb",
+  "category": "building",
+  "size_m": [
+   5.351,
+   2.71,
+   1.04
+  ],
+  "center": [
+   0.0,
+   1.355,
+   0.0
+  ],
+  "triangles": 1620,
+  "wheels": [],
+  "animations": []
+ },
+ "carved_lattice_window": {
+  "file": "kathmandu/1_newari/carved_lattice_window.glb",
+  "category": "building",
+  "size_m": [
+   2.3,
+   2.78,
+   0.395
+  ],
+  "center": [
+   0.0,
+   1.39,
+   0.073
+  ],
+  "triangles": 7372,
+  "wheels": [],
+  "animations": []
+ },
+ "courtyard_house_with_wing": {
+  "file": "kathmandu/1_newari/courtyard_house_with_wing.glb",
+  "category": "building",
+  "size_m": [
+   7.84,
+   4.99,
+   4.94
+  ],
+  "center": [
+   1.15,
+   2.495,
+   0.1
+  ],
+  "triangles": 9304,
+  "wheels": [],
+  "animations": []
+ },
+ "desho_jhya_window_assembly": {
+  "file": "kathmandu/1_newari/desho_jhya_window_assembly.glb",
+  "category": "building",
+  "size_m": [
+   3.6,
+   2.95,
+   0.45
+  ],
+  "center": [
+   0.0,
+   1.475,
+   0.05
+  ],
+  "triangles": 1908,
+  "wheels": [],
+  "animations": []
+ },
+ "dhwakha_carved_doorway": {
+  "file": "kathmandu/1_newari/dhwakha_carved_doorway.glb",
+  "category": "building",
+  "size_m": [
+   2.4,
+   3.8,
+   0.8
+  ],
+  "center": [
+   0.0,
+   1.9,
+   0.0
+  ],
+  "triangles": 9360,
+  "wheels": [],
+  "animations": []
+ },
+ "gate_with_tiled_roof": {
+  "file": "kathmandu/1_newari/gate_with_tiled_roof.glb",
+  "category": "building",
+  "size_m": [
+   5.74,
+   5.14,
+   1.999
+  ],
+  "center": [
+   0.0,
+   2.57,
+   0.03
+  ],
+  "triangles": 7676,
+  "wheels": [],
+  "animations": []
+ },
+ "pati_open_pavilion": {
+  "file": "kathmandu/1_newari/pati_open_pavilion.glb",
+  "category": "building",
+  "size_m": [
+   5.34,
+   3.63,
+   4.22
+  ],
+  "center": [
+   0.0,
+   1.815,
+   0.24
+  ],
+  "triangles": 2336,
+  "wheels": [],
+  "animations": []
+ },
+ "pati_resthouse": {
+  "file": "kathmandu/1_newari/pati_resthouse.glb",
+  "category": "building",
+  "size_m": [
+   5.84,
+   3.63,
+   4.22
+  ],
+  "center": [
+   0.0,
+   1.815,
+   0.24
+  ],
+  "triangles": 4444,
+  "wheels": [],
+  "animations": []
+ },
+ "pati_square_pavilion": {
+  "file": "kathmandu/1_newari/pati_square_pavilion.glb",
+  "category": "building",
+  "size_m": [
+   3.94,
+   3.86,
+   3.94
+  ],
+  "center": [
+   0.0,
+   1.93,
+   0.0
+  ],
+  "triangles": 2096,
+  "wheels": [],
+  "animations": []
+ },
+ "potter_house_brick": {
+  "file": "kathmandu/1_newari/potter_house_brick.glb",
+  "category": "building",
+  "size_m": [
+   5.14,
+   4.56,
+   4.89
+  ],
+  "center": [
+   0.0,
+   2.28,
+   0.175
+  ],
+  "triangles": 7256,
+  "wheels": [],
+  "animations": []
+ },
+ "sanjhya_bay_window": {
+  "file": "kathmandu/1_newari/sanjhya_bay_window.glb",
+  "category": "building",
+  "size_m": [
+   2.54,
+   2.83,
+   1.24
+  ],
+  "center": [
+   0.0,
+   1.415,
+   0.0
+  ],
+  "triangles": 1596,
+  "wheels": [],
+  "animations": []
+ },
+ "sattal_2storey_shelter": {
+  "file": "kathmandu/1_newari/sattal_2storey_shelter.glb",
+  "category": "building",
+  "size_m": [
+   6.34,
+   4.83,
+   4.22
+  ],
+  "center": [
+   0.0,
+   2.415,
+   0.24
+  ],
+  "triangles": 3564,
+  "wheels": [],
+  "animations": []
+ },
+ "townhouse_2storey": {
+  "file": "kathmandu/1_newari/townhouse_2storey.glb",
+  "category": "building",
+  "size_m": [
+   4.14,
+   4.56,
+   4.34
+  ],
+  "center": [
+   0.0,
+   2.28,
+   0.1
+  ],
+  "triangles": 4680,
+  "wheels": [],
+  "animations": []
+ },
+ "balcony_window_bay": {
+  "file": "kathmandu/2_modern/balcony_window_bay.glb",
+  "category": "building",
+  "size_m": [
+   4.0,
+   2.98,
+   1.73
+  ],
+  "center": [
+   0.0,
+   1.49,
+   0.215
+  ],
+  "triangles": 300,
+  "wheels": [],
+  "animations": []
+ },
+ "brick_apartment_outer_stairs": {
+  "file": "kathmandu/2_modern/brick_apartment_outer_stairs.glb",
+  "category": "building",
+  "size_m": [
+   4.378,
+   4.826,
+   4.2
+  ],
+  "center": [
+   0.389,
+   2.413,
+   0.25
+  ],
+  "triangles": 1704,
+  "wheels": [],
+  "animations": []
+ },
+ "cantilevered_balcony": {
+  "file": "kathmandu/2_modern/cantilevered_balcony.glb",
+  "category": "building",
+  "size_m": [
+   4.8,
+   3.16,
+   2.8
+  ],
+  "center": [
+   0.0,
+   1.58,
+   0.4
+  ],
+  "triangles": 2328,
+  "wheels": [],
+  "animations": []
+ },
+ "colorful_mixed_use_building": {
+  "file": "kathmandu/2_modern/colorful_mixed_use_building.glb",
+  "category": "building",
+  "size_m": [
+   5.2,
+   5.35,
+   4.2
+  ],
+  "center": [
+   0.0,
+   2.675,
+   0.25
+  ],
+  "triangles": 1912,
+  "wheels": [],
+  "animations": []
+ },
+ "commercial_midrise_shopfront": {
+  "file": "kathmandu/2_modern/commercial_midrise_shopfront.glb",
+  "category": "building",
+  "size_m": [
+   4.7,
+   5.35,
+   3.71
+  ],
+  "center": [
+   0.0,
+   2.675,
+   0.005
+  ],
+  "triangles": 1072,
+  "wheels": [],
+  "animations": []
+ },
+ "concrete_frame_house_4storey": {
+  "file": "kathmandu/2_modern/concrete_frame_house_4storey.glb",
+  "category": "building",
+  "size_m": [
+   4.7,
+   6.75,
+   4.2
+  ],
+  "center": [
+   0.0,
+   3.375,
+   0.25
+  ],
+  "triangles": 2308,
+  "wheels": [],
+  "animations": []
+ },
+ "contemporary_commercial_2storey": {
+  "file": "kathmandu/2_modern/contemporary_commercial_2storey.glb",
+  "category": "building",
+  "size_m": [
+   4.2,
+   3.95,
+   3.21
+  ],
+  "center": [
+   0.0,
+   1.975,
+   0.005
+  ],
+  "triangles": 644,
+  "wheels": [],
+  "animations": []
+ },
+ "curved_balcony_building": {
+  "file": "kathmandu/2_modern/curved_balcony_building.glb",
+  "category": "building",
+  "size_m": [
+   5.6,
+   6.81,
+   3.0
+  ],
+  "center": [
+   0.7,
+   3.405,
+   -0.3
+  ],
+  "triangles": 5064,
+  "wheels": [],
+  "animations": []
+ },
+ "exterior_staircase_entry": {
+  "file": "kathmandu/2_modern/exterior_staircase_entry.glb",
+  "category": "building",
+  "size_m": [
+   4.45,
+   3.6,
+   2.15
+  ],
+  "center": [
+   -0.075,
+   1.8,
+   0.075
+  ],
+  "triangles": 2948,
+  "wheels": [],
+  "animations": []
+ },
+ "glass_door_shop_unit": {
+  "file": "kathmandu/2_modern/glass_door_shop_unit.glb",
+  "category": "building",
+  "size_m": [
+   3.9,
+   2.95,
+   2.7
+  ],
+  "center": [
+   0.0,
+   1.475,
+   0.1
+  ],
+  "triangles": 120,
+  "wheels": [],
+  "animations": []
+ },
+ "metal_shutter_garage_bay": {
+  "file": "kathmandu/2_modern/metal_shutter_garage_bay.glb",
+  "category": "building",
+  "size_m": [
+   4.4,
+   2.94,
+   2.8
+  ],
+  "center": [
+   0.0,
+   1.47,
+   0.1
+  ],
+  "triangles": 276,
+  "wheels": [],
+  "animations": []
+ },
+ "pillar_building_under_construction": {
+  "file": "kathmandu/2_modern/pillar_building_under_construction.glb",
+  "category": "building",
+  "size_m": [
+   4.8,
+   4.8,
+   3.2
+  ],
+  "center": [
+   0.0,
+   2.4,
+   0.0
+  ],
+  "triangles": 704,
+  "wheels": [],
+  "animations": []
+ },
+ "rooftop_solar_terrace": {
+  "file": "kathmandu/2_modern/rooftop_solar_terrace.glb",
+  "category": "building",
+  "size_m": [
+   5.05,
+   2.449,
+   3.441
+  ],
+  "center": [
+   -0.025,
+   1.225,
+   -0.021
+  ],
+  "triangles": 1644,
+  "wheels": [],
+  "animations": []
+ },
+ "rooftop_water_tanks_laundry": {
+  "file": "kathmandu/2_modern/rooftop_water_tanks_laundry.glb",
+  "category": "building",
+  "size_m": [
+   5.0,
+   3.9,
+   3.4
+  ],
+  "center": [
+   0.0,
+   1.95,
+   0.0
+  ],
+  "triangles": 3428,
+  "wheels": [],
+  "animations": []
+ },
+ "water_tank_stand_double": {
+  "file": "kathmandu/2_modern/water_tank_stand_double.glb",
+  "category": "building",
+  "size_m": [
+   3.1,
+   3.24,
+   1.4
+  ],
+  "center": [
+   0.0,
+   1.62,
+   0.0
+  ],
+  "triangles": 788,
+  "wheels": [],
+  "animations": []
+ },
+ "bakery": {
+  "file": "kathmandu/3_shops/bakery.glb",
+  "category": "prop",
+  "size_m": [
+   3.2,
+   2.67,
+   2.207
+  ],
+  "center": [
+   0.0,
+   1.335,
+   0.1
+  ],
+  "triangles": 11364,
+  "wheels": [],
+  "animations": []
+ },
+ "barber_shop": {
+  "file": "kathmandu/3_shops/barber_shop.glb",
+  "category": "prop",
+  "size_m": [
+   3.1,
+   2.52,
+   1.9
+  ],
+  "center": [
+   0.0,
+   1.26,
+   0.0
+  ],
+  "triangles": 392,
+  "wheels": [],
+  "animations": []
+ },
+ "brass_metalwork_workshop": {
+  "file": "kathmandu/3_shops/brass_metalwork_workshop.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 6680,
+  "wheels": [],
+  "animations": []
+ },
+ "chiya_cart": {
+  "file": "kathmandu/3_shops/chiya_cart.glb",
+  "category": "prop",
+  "size_m": [
+   2.676,
+   2.51,
+   1.44
+  ],
+  "center": [
+   -0.168,
+   1.255,
+   0.0
+  ],
+  "triangles": 1916,
+  "wheels": [],
+  "animations": []
+ },
+ "chiya_pasal": {
+  "file": "kathmandu/3_shops/chiya_pasal.glb",
+  "category": "prop",
+  "size_m": [
+   3.2,
+   2.676,
+   2.378
+  ],
+  "center": [
+   0.0,
+   1.331,
+   0.185
+  ],
+  "triangles": 3044,
+  "wheels": [],
+  "animations": []
+ },
+ "clothing_boutique": {
+  "file": "kathmandu/3_shops/clothing_boutique.glb",
+  "category": "prop",
+  "size_m": [
+   3.2,
+   2.67,
+   2.207
+  ],
+  "center": [
+   0.0,
+   1.335,
+   0.1
+  ],
+  "triangles": 924,
+  "wheels": [],
+  "animations": []
+ },
+ "fruit_veg_stall": {
+  "file": "kathmandu/3_shops/fruit_veg_stall.glb",
+  "category": "prop",
+  "size_m": [
+   3.0,
+   2.698,
+   2.168
+  ],
+  "center": [
+   0.0,
+   1.349,
+   0.184
+  ],
+  "triangles": 23364,
+  "wheels": [],
+  "animations": []
+ },
+ "handicraft_emporium": {
+  "file": "kathmandu/3_shops/handicraft_emporium.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 4916,
+  "wheels": [],
+  "animations": []
+ },
+ "kirana_pasal": {
+  "file": "kathmandu/3_shops/kirana_pasal.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 3676,
+  "wheels": [],
+  "animations": []
+ },
+ "mobile_repair_stall": {
+  "file": "kathmandu/3_shops/mobile_repair_stall.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.907,
+   2.494
+  ],
+  "center": [
+   0.0,
+   1.447,
+   0.077
+  ],
+  "triangles": 1772,
+  "wheels": [],
+  "animations": []
+ },
+ "momo_stall": {
+  "file": "kathmandu/3_shops/momo_stall.glb",
+  "category": "prop",
+  "size_m": [
+   3.551,
+   2.908,
+   2.544
+  ],
+  "center": [
+   0.055,
+   1.446,
+   0.102
+  ],
+  "triangles": 4516,
+  "wheels": [],
+  "animations": []
+ },
+ "motorbike_repair_garage": {
+  "file": "kathmandu/3_shops/motorbike_repair_garage.glb",
+  "category": "prop",
+  "size_m": [
+   3.2,
+   2.67,
+   2.207
+  ],
+  "center": [
+   0.0,
+   1.335,
+   0.1
+  ],
+  "triangles": 1692,
+  "wheels": [],
+  "animations": []
+ },
+ "newari_khaja_ghar": {
+  "file": "kathmandu/3_shops/newari_khaja_ghar.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 4128,
+  "wheels": [],
+  "animations": []
+ },
+ "paan_kiosk": {
+  "file": "kathmandu/3_shops/paan_kiosk.glb",
+  "category": "prop",
+  "size_m": [
+   2.04,
+   2.6,
+   1.94
+  ],
+  "center": [
+   0.0,
+   1.3,
+   0.0
+  ],
+  "triangles": 2116,
+  "wheels": [],
+  "animations": []
+ },
+ "pottery_shop": {
+  "file": "kathmandu/3_shops/pottery_shop.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 5276,
+  "wheels": [],
+  "animations": []
+ },
+ "street_food_cart": {
+  "file": "kathmandu/3_shops/street_food_cart.glb",
+  "category": "prop",
+  "size_m": [
+   2.676,
+   2.36,
+   1.44
+  ],
+  "center": [
+   -0.168,
+   1.18,
+   0.0
+  ],
+  "triangles": 1504,
+  "wheels": [],
+  "animations": []
+ },
+ "tailoring_shop": {
+  "file": "kathmandu/3_shops/tailoring_shop.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.9,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.45,
+   0.0
+  ],
+  "triangles": 1940,
+  "wheels": [],
+  "animations": []
+ },
+ "tarkari_pasal": {
+  "file": "kathmandu/3_shops/tarkari_pasal.glb",
+  "category": "prop",
+  "size_m": [
+   3.0,
+   2.698,
+   2.168
+  ],
+  "center": [
+   0.0,
+   1.349,
+   0.184
+  ],
+  "triangles": 23364,
+  "wheels": [],
+  "animations": []
+ },
+ "thangka_gallery": {
+  "file": "kathmandu/3_shops/thangka_gallery.glb",
+  "category": "prop",
+  "size_m": [
+   3.442,
+   2.908,
+   2.34
+  ],
+  "center": [
+   0.0,
+   1.446,
+   0.0
+  ],
+  "triangles": 2536,
+  "wheels": [],
+  "animations": []
+ },
+ "vegetable_vendor_cart": {
+  "file": "kathmandu/3_shops/vegetable_vendor_cart.glb",
+  "category": "prop",
+  "size_m": [
+   2.676,
+   2.51,
+   1.44
+  ],
+  "center": [
+   -0.168,
+   1.255,
+   0.0
+  ],
+  "triangles": 6492,
+  "wheels": [],
+  "animations": []
+ },
+ "apron_porter": {
+  "file": "kathmandu/4_characters/apron_porter.glb",
+  "category": "person",
+  "size_m": [
+   1.27,
+   1.937,
+   0.468
+  ],
+  "center": [
+   0.24,
+   0.969,
+   0.0
+  ],
+  "triangles": 3832,
+  "wheels": [],
+  "animations": []
+ },
+ "buddhist_monk": {
+  "file": "kathmandu/4_characters/buddhist_monk.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.895,
+   0.54
+  ],
+  "center": [
+   0.0,
+   0.947,
+   0.0
+  ],
+  "triangles": 2116,
+  "wheels": [],
+  "animations": []
+ },
+ "college_student": {
+  "file": "kathmandu/4_characters/college_student.glb",
+  "category": "person",
+  "size_m": [
+   0.905,
+   1.937,
+   0.585
+  ],
+  "center": [
+   0.057,
+   0.969,
+   -0.068
+  ],
+  "triangles": 2708,
+  "wheels": [],
+  "animations": []
+ },
+ "elderly_man_daura": {
+  "file": "kathmandu/4_characters/elderly_man_daura.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   2.01,
+   0.468
+  ],
+  "center": [
+   0.0,
+   1.005,
+   0.0
+  ],
+  "triangles": 2828,
+  "wheels": [],
+  "animations": []
+ },
+ "grandfather_topi": {
+  "file": "kathmandu/4_characters/grandfather_topi.glb",
+  "category": "person",
+  "size_m": [
+   0.84,
+   2.013,
+   0.468
+  ],
+  "center": [
+   0.025,
+   1.003,
+   0.0
+  ],
+  "triangles": 2860,
+  "wheels": [],
+  "animations": []
+ },
+ "grandmother_makasi": {
+  "file": "kathmandu/4_characters/grandmother_makasi.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.54
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.0
+  ],
+  "triangles": 2868,
+  "wheels": [],
+  "animations": []
+ },
+ "grandmother_red_sari": {
+  "file": "kathmandu/4_characters/grandmother_red_sari.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.54
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.0
+  ],
+  "triangles": 2868,
+  "wheels": [],
+  "animations": []
+ },
+ "microbus_conductor": {
+  "file": "kathmandu/4_characters/microbus_conductor.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.449
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.0
+  ],
+  "triangles": 2704,
+  "wheels": [],
+  "animations": []
+ },
+ "motorcycle_courier": {
+  "file": "kathmandu/4_characters/motorcycle_courier.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.97,
+   0.619
+  ],
+  "center": [
+   0.0,
+   0.985,
+   -0.076
+  ],
+  "triangles": 2832,
+  "wheels": [],
+  "animations": []
+ },
+ "motorcycle_mechanic": {
+  "file": "kathmandu/4_characters/motorcycle_mechanic.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.448
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.0
+  ],
+  "triangles": 2428,
+  "wheels": [],
+  "animations": []
+ },
+ "newari_musician": {
+  "file": "kathmandu/4_characters/newari_musician.glb",
+  "category": "person",
+  "size_m": [
+   0.863,
+   1.615,
+   0.729
+  ],
+  "center": [
+   0.0,
+   0.843,
+   0.131
+  ],
+  "triangles": 2740,
+  "wheels": [],
+  "animations": []
+ },
+ "school_student": {
+  "file": "kathmandu/4_characters/school_student.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.63
+  ],
+  "center": [
+   0.0,
+   0.969,
+   -0.045
+  ],
+  "triangles": 2816,
+  "wheels": [],
+  "animations": []
+ },
+ "scooter_youth": {
+  "file": "kathmandu/4_characters/scooter_youth.glb",
+  "category": "person",
+  "size_m": [
+   0.925,
+   1.937,
+   0.534
+  ],
+  "center": [
+   0.067,
+   0.969,
+   0.043
+  ],
+  "triangles": 2672,
+  "wheels": [],
+  "animations": []
+ },
+ "shopkeeper_uncle": {
+  "file": "kathmandu/4_characters/shopkeeper_uncle.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.472
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.012
+  ],
+  "triangles": 2672,
+  "wheels": [],
+  "animations": []
+ },
+ "street_sweeper": {
+  "file": "kathmandu/4_characters/street_sweeper.glb",
+  "category": "person",
+  "size_m": [
+   0.92,
+   1.94,
+   0.482
+  ],
+  "center": [
+   0.065,
+   0.967,
+   0.0
+  ],
+  "triangles": 2836,
+  "wheels": [],
+  "animations": []
+ },
+ "taxi_driver": {
+  "file": "kathmandu/4_characters/taxi_driver.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   2.02,
+   0.468
+  ],
+  "center": [
+   0.0,
+   1.01,
+   0.0
+  ],
+  "triangles": 2508,
+  "wheels": [],
+  "animations": []
+ },
+ "traffic_police": {
+  "file": "kathmandu/4_characters/traffic_police.glb",
+  "category": "person",
+  "size_m": [
+   0.79,
+   1.937,
+   0.482
+  ],
+  "center": [
+   0.0,
+   0.969,
+   0.0
+  ],
+  "triangles": 2584,
+  "wheels": [],
+  "animations": []
+ },
+ "trekking_tourist": {
+  "file": "kathmandu/4_characters/trekking_tourist.glb",
+  "category": "person",
+  "size_m": [
+   0.91,
+   1.963,
+   0.61
+  ],
+  "center": [
+   0.06,
+   0.978,
+   -0.055
+  ],
+  "triangles": 2536,
+  "wheels": [],
+  "animations": []
+ },
+ "vegetable_vendor": {
+  "file": "kathmandu/4_characters/vegetable_vendor.glb",
+  "category": "person",
+  "size_m": [
+   1.361,
+   1.648,
+   0.728
+  ],
+  "center": [
+   0.249,
+   0.816,
+   0.12
+  ],
+  "triangles": 4376,
+  "wheels": [],
+  "animations": []
+ },
+ "young_commuter": {
+  "file": "kathmandu/4_characters/young_commuter.glb",
+  "category": "person",
+  "size_m": [
+   0.905,
+   1.937,
+   0.474
+  ],
+  "center": [
+   0.057,
+   0.969,
+   0.013
+  ],
+  "triangles": 2672,
+  "wheels": [],
+  "animations": []
+ },
+ "blue_water_tank_taps": {
+  "file": "kathmandu/5_street/blue_water_tank_taps.glb",
+  "category": "prop",
+  "size_m": [
+   2.4,
+   1.7,
+   1.2
+  ],
+  "center": [
+   0.0,
+   0.85,
+   0.0
+  ],
+  "triangles": 228,
+  "wheels": [],
+  "animations": []
+ },
+ "brick_trash_bin": {
+  "file": "kathmandu/5_street/brick_trash_bin.glb",
+  "category": "prop",
+  "size_m": [
+   1.2,
+   1.59,
+   0.95
+  ],
+  "center": [
+   0.0,
+   0.795,
+   0.0
+  ],
+  "triangles": 60,
+  "wheels": [],
+  "animations": []
+ },
+ "bus_shelter": {
+  "file": "kathmandu/5_street/bus_shelter.glb",
+  "category": "prop",
+  "size_m": [
+   3.6,
+   2.562,
+   1.996
+  ],
+  "center": [
+   0.0,
+   1.281,
+   0.0
+  ],
+  "triangles": 328,
+  "wheels": [],
+  "animations": []
+ },
+ "construction_barrier_and_cones": {
+  "file": "kathmandu/5_street/construction_barrier_and_cones.glb",
+  "category": "prop",
+  "size_m": [
+   3.75,
+   0.9,
+   0.7
+  ],
+  "center": [
+   0.075,
+   0.45,
+   0.0
+  ],
+  "triangles": 456,
+  "wheels": [],
+  "animations": []
+ },
+ "corrugated_tin_fence": {
+  "file": "kathmandu/5_street/corrugated_tin_fence.glb",
+  "category": "prop",
+  "size_m": [
+   4.2,
+   1.9,
+   0.285
+  ],
+  "center": [
+   0.0,
+   0.95,
+   -0.038
+  ],
+  "triangles": 1000,
+  "wheels": [],
+  "animations": []
+ },
+ "kathmandu_cycle_rickshaw": {
+  "file": "kathmandu/5_street/cycle_rickshaw.glb",
+  "category": "prop",
+  "size_m": [
+   1.279,
+   2.195,
+   2.719
+  ],
+  "center": [
+   0.0,
+   1.091,
+   0.3
+  ],
+  "triangles": 2524,
+  "wheels": [],
+  "animations": []
+ },
+ "delivery_scooter_with_rider": {
+  "file": "kathmandu/5_street/delivery_scooter_with_rider.glb",
+  "category": "prop",
+  "size_m": [
+   0.674,
+   1.875,
+   1.95
+  ],
+  "center": [
+   0.0,
+   0.942,
+   0.025
+  ],
+  "triangles": 1284,
+  "wheels": [],
+  "animations": []
+ },
+ "electrical_transformer_box": {
+  "file": "kathmandu/5_street/electrical_transformer_box.glb",
+  "category": "prop",
+  "size_m": [
+   1.3,
+   1.9,
+   0.8
+  ],
+  "center": [
+   0.0,
+   0.95,
+   0.0
+  ],
+  "triangles": 92,
+  "wheels": [],
+  "animations": []
+ },
+ "footpath_brick_segment": {
+  "file": "kathmandu/5_street/footpath_brick_segment.glb",
+  "category": "prop",
+  "size_m": [
+   2.32,
+   0.22,
+   4.0
+  ],
+  "center": [
+   0.0,
+   0.11,
+   0.0
+  ],
+  "triangles": 996,
+  "wheels": [],
+  "animations": []
+ },
+ "footpath_curb_tactile_drain": {
+  "file": "kathmandu/5_street/footpath_curb_tactile_drain.glb",
+  "category": "prop",
+  "size_m": [
+   2.4,
+   0.27,
+   2.075
+  ],
+  "center": [
+   0.0,
+   0.135,
+   0.237
+  ],
+  "triangles": 168,
+  "wheels": [],
+  "animations": []
+ },
+ "kathmandu_taxi": {
+  "file": "kathmandu/5_street/kathmandu_taxi.glb",
+  "category": "prop",
+  "size_m": [
+   1.768,
+   1.995,
+   3.285
+  ],
+  "center": [
+   0.0,
+   1.003,
+   0.017
+  ],
+  "triangles": 672,
+  "wheels": [],
+  "animations": []
+ },
+ "metal_footbridge_stairs": {
+  "file": "kathmandu/5_street/metal_footbridge_stairs.glb",
+  "category": "prop",
+  "size_m": [
+   4.786,
+   2.995,
+   1.34
+  ],
+  "center": [
+   0.407,
+   1.437,
+   0.0
+  ],
+  "triangles": 732,
+  "wheels": [],
+  "animations": []
+ },
+ "network_billboard": {
+  "file": "kathmandu/5_street/network_billboard.glb",
+  "category": "prop",
+  "size_m": [
+   3.8,
+   3.6,
+   0.21
+  ],
+  "center": [
+   0.0,
+   1.8,
+   0.015
+  ],
+  "triangles": 260,
+  "wheels": [],
+  "animations": []
+ },
+ "pipal_chautara_shrine": {
+  "file": "kathmandu/5_street/pipal_chautara_shrine.glb",
+  "category": "prop",
+  "size_m": [
+   3.23,
+   4.438,
+   3.2
+  ],
+  "center": [
+   0.005,
+   2.219,
+   0.0
+  ],
+  "triangles": 3492,
+  "wheels": [],
+  "animations": []
+ },
+ "plastic_stools_and_table": {
+  "file": "kathmandu/5_street/plastic_stools_and_table.glb",
+  "category": "prop",
+  "size_m": [
+   2.145,
+   0.738,
+   2.148
+  ],
+  "center": [
+   0.0,
+   0.361,
+   0.0
+  ],
+  "triangles": 680,
+  "wheels": [],
+  "animations": []
+ },
+ "prayer_flags_and_lanterns": {
+  "file": "kathmandu/5_street/prayer_flags_and_lanterns.glb",
+  "category": "prop",
+  "size_m": [
+   5.18,
+   3.2,
+   0.5
+  ],
+  "center": [
+   0.0,
+   1.6,
+   0.0
+  ],
+  "triangles": 3008,
+  "wheels": [],
+  "animations": []
+ },
+ "public_drinking_tap": {
+  "file": "kathmandu/5_street/public_drinking_tap.glb",
+  "category": "prop",
+  "size_m": [
+   1.2,
+   1.51,
+   1.2
+  ],
+  "center": [
+   0.0,
+   0.755,
+   0.0
+  ],
+  "triangles": 460,
+  "wheels": [],
+  "animations": []
+ },
+ "road_divider_barrier": {
+  "file": "kathmandu/5_street/road_divider_barrier.glb",
+  "category": "prop",
+  "size_m": [
+   4.0,
+   0.5,
+   0.6
+  ],
+  "center": [
+   0.0,
+   0.25,
+   0.0
+  ],
+  "triangles": 132,
+  "wheels": [],
+  "animations": []
+ },
+ "road_divider_planter": {
+  "file": "kathmandu/5_street/road_divider_planter.glb",
+  "category": "prop",
+  "size_m": [
+   3.6,
+   0.72,
+   1.0
+  ],
+  "center": [
+   0.0,
+   0.36,
+   0.0
+  ],
+  "triangles": 3012,
+  "wheels": [],
+  "animations": []
+ },
+ "road_segment": {
+  "file": "kathmandu/5_street/road_segment.glb",
+  "category": "prop",
+  "size_m": [
+   4.4,
+   0.22,
+   8.0
+  ],
+  "center": [
+   0.0,
+   0.11,
+   0.0
+  ],
+  "triangles": 96,
+  "wheels": [],
+  "animations": []
+ },
+ "roof_tile_module": {
+  "file": "kathmandu/5_street/roof_tile_module.glb",
+  "category": "prop",
+  "size_m": [
+   3.0,
+   1.19,
+   2.118
+  ],
+  "center": [
+   0.0,
+   0.595,
+   -0.032
+  ],
+  "triangles": 2508,
+  "wheels": [],
+  "animations": []
+ },
+ "shutter_door_module": {
+  "file": "kathmandu/5_street/shutter_door_module.glb",
+  "category": "prop",
+  "size_m": [
+   2.55,
+   2.55,
+   0.32
+  ],
+  "center": [
+   0.0,
+   1.275,
+   0.085
+  ],
+  "triangles": 492,
+  "wheels": [],
+  "animations": []
+ },
+ "speed_bump": {
+  "file": "kathmandu/5_street/speed_bump.glb",
+  "category": "prop",
+  "size_m": [
+   3.6,
+   0.14,
+   0.6
+  ],
+  "center": [
+   0.0,
+   0.07,
+   0.0
+  ],
+  "triangles": 108,
+  "wheels": [],
+  "animations": []
+ },
+ "storm_drain_cover": {
+  "file": "kathmandu/5_street/storm_drain_cover.glb",
+  "category": "prop",
+  "size_m": [
+   1.4,
+   0.15,
+   1.8
+  ],
+  "center": [
+   0.0,
+   0.075,
+   0.0
+  ],
+  "triangles": 84,
+  "wheels": [],
+  "animations": []
+ },
+ "street_lamp_modern": {
+  "file": "kathmandu/5_street/street_lamp_modern.glb",
+  "category": "prop",
+  "size_m": [
+   1.562,
+   4.828,
+   0.26
+  ],
+  "center": [
+   0.701,
+   2.414,
+   0.0
+  ],
+  "triangles": 132,
+  "wheels": [],
+  "animations": []
+ },
+ "tempo_three_wheeler": {
+  "file": "kathmandu/5_street/tempo_three_wheeler.glb",
+  "category": "prop",
+  "size_m": [
+   1.608,
+   2.095,
+   2.9
+  ],
+  "center": [
+   0.0,
+   1.052,
+   0.15
+  ],
+  "triangles": 836,
+  "wheels": [],
+  "animations": []
+ },
+ "tuki_lantern_post": {
+  "file": "kathmandu/5_street/tuki_lantern_post.glb",
+  "category": "prop",
+  "size_m": [
+   0.64,
+   3.46,
+   0.64
+  ],
+  "center": [
+   0.0,
+   1.73,
+   0.0
+  ],
+  "triangles": 740,
+  "wheels": [],
+  "animations": []
+ },
+ "utility_pole_cable_clutter": {
+  "file": "kathmandu/5_street/utility_pole_cable_clutter.glb",
+  "category": "prop",
+  "size_m": [
+   3.018,
+   5.01,
+   4.612
+  ],
+  "center": [
+   0.0,
+   2.505,
+   0.1
+  ],
+  "triangles": 3136,
+  "wheels": [],
+  "animations": []
+ },
+ "water_tank_street_stand": {
+  "file": "kathmandu/5_street/water_tank_street_stand.glb",
+  "category": "prop",
+  "size_m": [
+   1.685,
+   3.304,
+   1.42
+  ],
+  "center": [
+   0.133,
+   1.648,
+   0.0
+  ],
+  "triangles": 536,
+  "wheels": [],
+  "animations": []
+ },
+ "wheelie_bin_hub": {
+  "file": "kathmandu/5_street/wheelie_bin_hub.glb",
+  "category": "prop",
+  "size_m": [
+   2.885,
+   1.43,
+   0.845
+  ],
+  "center": [
+   0.033,
+   0.715,
+   -0.008
+  ],
+  "triangles": 816,
+  "wheels": [],
+  "animations": []
+ },
+ "boudha_style_stupa": {
+  "file": "kathmandu/6_landmarks/boudha_style_stupa.glb",
+  "category": "landmark",
+  "size_m": [
+   5.0,
+   5.35,
+   5.0
+  ],
+  "center": [
+   0.0,
+   2.675,
+   0.0
+  ],
+  "triangles": 7804,
+  "wheels": [],
+  "animations": []
+ },
+ "brass_butter_lamp_stand": {
+  "file": "kathmandu/6_landmarks/brass_butter_lamp_stand.glb",
+  "category": "landmark",
+  "size_m": [
+   1.1,
+   2.19,
+   1.1
+  ],
+  "center": [
+   0.0,
+   1.095,
+   0.0
+  ],
+  "triangles": 10424,
+  "wheels": [],
+  "animations": []
+ },
+ "chariot_wheel_machhindranath": {
+  "file": "kathmandu/6_landmarks/chariot_wheel_machhindranath.glb",
+  "category": "landmark",
+  "size_m": [
+   2.976,
+   2.988,
+   0.79
+  ],
+  "center": [
+   0.0,
+   1.494,
+   0.095
+  ],
+  "triangles": 5420,
+  "wheels": [],
+  "animations": []
+ },
+ "dabu_stepped_platform": {
+  "file": "kathmandu/6_landmarks/dabu_stepped_platform.glb",
+  "category": "landmark",
+  "size_m": [
+   4.0,
+   1.42,
+   2.6
+  ],
+  "center": [
+   0.0,
+   0.71,
+   0.0
+  ],
+  "triangles": 156,
+  "wheels": [],
+  "animations": []
+ },
+ "dhunge_dhara_stone_spout": {
+  "file": "kathmandu/6_landmarks/dhunge_dhara_stone_spout.glb",
+  "category": "landmark",
+  "size_m": [
+   2.8,
+   1.8,
+   2.0
+  ],
+  "center": [
+   0.0,
+   0.9,
+   0.0
+  ],
+  "triangles": 1268,
+  "wheels": [],
+  "animations": []
+ },
+ "ganesh_street_shrine": {
+  "file": "kathmandu/6_landmarks/ganesh_street_shrine.glb",
+  "category": "landmark",
+  "size_m": [
+   1.74,
+   2.515,
+   1.3
+  ],
+  "center": [
+   0.0,
+   1.258,
+   0.0
+  ],
+  "triangles": 2320,
+  "wheels": [],
+  "animations": []
+ },
+ "garuda_pillar": {
+  "file": "kathmandu/6_landmarks/garuda_pillar.glb",
+  "category": "landmark",
+  "size_m": [
+   1.5,
+   3.765,
+   1.0
+  ],
+  "center": [
+   0.0,
+   1.883,
+   0.0
+  ],
+  "triangles": 1004,
+  "wheels": [],
+  "animations": []
+ },
+ "gilded_torana_shrine": {
+  "file": "kathmandu/6_landmarks/gilded_torana_shrine.glb",
+  "category": "landmark",
+  "size_m": [
+   3.0,
+   2.76,
+   0.68
+  ],
+  "center": [
+   0.0,
+   1.38,
+   0.04
+  ],
+  "triangles": 2828,
+  "wheels": [],
+  "animations": []
+ },
+ "guardian_lion_pair": {
+  "file": "kathmandu/6_landmarks/guardian_lion_pair.glb",
+  "category": "landmark",
+  "size_m": [
+   3.0,
+   1.783,
+   1.5
+  ],
+  "center": [
+   0.0,
+   0.891,
+   0.0
+  ],
+  "triangles": 3388,
+  "wheels": [],
+  "animations": []
+ },
+ "mandala_stone_platform": {
+  "file": "kathmandu/6_landmarks/mandala_stone_platform.glb",
+  "category": "landmark",
+  "size_m": [
+   3.6,
+   0.542,
+   3.6
+  ],
+  "center": [
+   0.0,
+   0.271,
+   0.0
+  ],
+  "triangles": 16984,
+  "wheels": [],
+  "animations": []
+ },
+ "mani_prayer_wheel_wall": {
+  "file": "kathmandu/6_landmarks/mani_prayer_wheel_wall.glb",
+  "category": "landmark",
+  "size_m": [
+   4.345,
+   2.2,
+   1.24
+  ],
+  "center": [
+   0.0,
+   1.1,
+   0.0
+  ],
+  "triangles": 2228,
+  "wheels": [],
+  "animations": []
+ },
+ "pagoda_temple_3tier": {
+  "file": "kathmandu/6_landmarks/pagoda_temple_3tier.glb",
+  "category": "landmark",
+  "size_m": [
+   4.6,
+   6.23,
+   5.625
+  ],
+  "center": [
+   0.0,
+   3.115,
+   0.513
+  ],
+  "triangles": 11592,
+  "wheels": [],
+  "animations": []
+ },
+ "pagoda_temple_shrine_2tier": {
+  "file": "kathmandu/6_landmarks/pagoda_temple_shrine_2tier.glb",
+  "category": "landmark",
+  "size_m": [
+   4.6,
+   4.91,
+   5.625
+  ],
+  "center": [
+   0.0,
+   2.455,
+   0.513
+  ],
+  "triangles": 9872,
+  "wheels": [],
+  "animations": []
+ },
+ "roadside_shrine_nandi": {
+  "file": "kathmandu/6_landmarks/roadside_shrine_nandi.glb",
+  "category": "landmark",
+  "size_m": [
+   2.47,
+   2.215,
+   1.92
+  ],
+  "center": [
+   -0.035,
+   1.107,
+   -0.06
+  ],
+  "triangles": 8456,
+  "wheels": [],
+  "animations": []
+ },
+ "stone_chaitya": {
+  "file": "kathmandu/6_landmarks/stone_chaitya.glb",
+  "category": "landmark",
+  "size_m": [
+   1.4,
+   2.45,
+   1.4
+  ],
+  "center": [
+   0.0,
+   1.225,
+   0.0
+  ],
+  "triangles": 3656,
+  "wheels": [],
+  "animations": []
+ },
+ "stone_pillar_gilded_finial": {
+  "file": "kathmandu/6_landmarks/stone_pillar_gilded_finial.glb",
+  "category": "landmark",
+  "size_m": [
+   0.9,
+   3.91,
+   0.9
+  ],
+  "center": [
+   0.0,
+   1.955,
+   0.0
+  ],
+  "triangles": 272,
+  "wheels": [],
+  "animations": []
+ },
+ "temple_bell_brick_arch": {
+  "file": "kathmandu/6_landmarks/temple_bell_brick_arch.glb",
+  "category": "landmark",
+  "size_m": [
+   2.6,
+   2.83,
+   1.02
+  ],
+  "center": [
+   0.0,
+   1.415,
+   0.0
+  ],
+  "triangles": 680,
+  "wheels": [],
+  "animations": []
+ },
+ "temple_bell_stone_pillars": {
+  "file": "kathmandu/6_landmarks/temple_bell_stone_pillars.glb",
+  "category": "landmark",
+  "size_m": [
+   2.6,
+   2.83,
+   1.02
+  ],
+  "center": [
+   0.0,
+   1.415,
+   0.0
+  ],
+  "triangles": 680,
+  "wheels": [],
+  "animations": []
+ },
+ "votive_chorten": {
+  "file": "kathmandu/6_landmarks/votive_chorten.glb",
+  "category": "landmark",
+  "size_m": [
+   2.0,
+   2.485,
+   2.0
+  ],
+  "center": [
+   0.0,
+   1.242,
+   0.0
+  ],
+  "triangles": 1092,
+  "wheels": [],
+  "animations": []
  }
 }

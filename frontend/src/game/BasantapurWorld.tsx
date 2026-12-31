@@ -987,51 +987,97 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
   );
 }
 
+function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1 }: {
+  name: string; x?: number; y?: number; z?: number; yaw?: number; scale?: number | [number, number, number];
+}) {
+  const inst = useYatraSpawn(name, { castShadow: true });
+  if (!inst) return null;
+  return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} scale={scale} />;
+}
+
+function facadeOf(way: OSMWay) {
+  if ((way.geometry?.length ?? 0) < 4) return null;
+  const points = way.geometry!;
+  const center = points.reduce<[number, number]>((sum, point) => {
+    const [x, z] = localPoint(point); return [sum[0] + x / points.length, sum[1] + z / points.length];
+  }, [0, 0]);
+  let best: { x: number; z: number; dx: number; dz: number; length: number } | null = null;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = localPoint(points[i - 1]), [bx, bz] = localPoint(points[i]);
+    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
+    if (!best || length > best.length) best = { x: (ax + bx) / 2, z: (az + bz) / 2, dx, dz, length };
+  }
+  if (!best || best.length < 4) return null;
+  let nx = -best.dz / best.length, nz = best.dx / best.length;
+  if ((center[0] - best.x) * nx + (center[1] - best.z) * nz > 0) { nx *= -1; nz *= -1; }
+  // Project all footprint corners onto the facade tangent / outward normal
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  const tx = best.dx / best.length, tz = best.dz / best.length;
+  for (const p of points) {
+    const [x, z] = localPoint(p);
+    const u = (x - best.x) * tx + (z - best.z) * tz;
+    const v = (x - best.x) * nx + (z - best.z) * nz;
+    minU = Math.min(minU, u); maxU = Math.max(maxU, u);
+    minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+  }
+  return {
+    x: best.x + nx * 0.035, z: best.z + nz * 0.035, yaw: Math.atan2(nx, nz),
+    width: maxU - minU, depth: maxV - minV,
+    faceWidth: Math.min(best.length * 0.82, 7.2),
+    baseY: Number.parseFloat(way.tags?._be ?? '0') || 0,
+  };
+}
+
 function HeroHouseFront({ way }: { way: OSMWay | null }) {
-  const facade = useMemo(() => {
-    if (!way || (way.geometry?.length ?? 0) < 4) return null;
-    const points = way.geometry!;
-    const center = points.reduce<[number, number]>((sum, point) => {
-      const [x, z] = localPoint(point); return [sum[0] + x / points.length, sum[1] + z / points.length];
-    }, [0, 0]);
-    let best: { x: number; z: number; dx: number; dz: number; length: number } | null = null;
-    for (let i = 1; i < points.length; i++) {
-      const [ax, az] = localPoint(points[i - 1]), [bx, bz] = localPoint(points[i]);
-      const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
-      if (!best || length > best.length) best = { x: (ax + bx) / 2, z: (az + bz) / 2, dx, dz, length };
-    }
-    if (!best || best.length < 4) return null;
-    let nx = -best.dz / best.length, nz = best.dx / best.length;
-    if ((center[0] - best.x) * nx + (center[1] - best.z) * nz > 0) { nx *= -1; nz *= -1; }
-    const yaw = Math.atan2(nx, nz);
-    const width = Math.min(best.length * 0.82, 7.2);
-    return { x: best.x + nx * 0.035, z: best.z + nz * 0.035, yaw, width, baseY: Number.parseFloat(way.tags?._be ?? '0') || 0 };
-  }, [way]);
+  const facade = useMemo(() => (way ? facadeOf(way) : null), [way]);
   if (!way || !facade) return null;
   const height = buildingHeight(way.tags ?? {}, way.id);
-  const windowX = facade.width * 0.27;
+  const winScale = Math.min(0.78, Math.max(0.48, facade.faceWidth / 7.0));
+  const winX = Math.min(facade.faceWidth * 0.28, 1.9);
+  const winY = Math.min(3.15, Math.max(1.9, height - 2.8));
+  const doorScale = Math.min(0.82, Math.max(0.52, (height - 0.3) / 3.8));
   return (
     <group position={[facade.x, facade.baseY, facade.z]} rotation={[0, facade.yaw, 0]}>
-      {[ -windowX, windowX ].map((x) => (
-        <group key={x} position={[x, Math.min(3.35, height - 1.7), 0]}>
-          <mesh position={[0, 0, 0.06]}><boxGeometry args={[0.86, 1.05, 0.08]} /><meshStandardMaterial color="#3c5266" roughness={0.28} metalness={0.25} /></mesh>
-          {/* Real carved timber lattice bars (replaces wireframe debug look) */}
-          {[-0.46, 0, 0.46].map((mx) => (
-            <mesh key={`v${mx}`} position={[mx, 0, 0.12]}><boxGeometry args={[0.075, 1.18, 0.09]} /><meshStandardMaterial color="#4d311e" roughness={0.86} /></mesh>
-          ))}
-          {[-0.52, -0.18, 0.18, 0.52].map((my) => (
-            <mesh key={`h${my}`} position={[0, my, 0.12]}><boxGeometry args={[0.98, 0.065, 0.09]} /><meshStandardMaterial color="#4d311e" roughness={0.86} /></mesh>
-          ))}
-          <mesh position={[0, 0.69, 0.16]}><boxGeometry args={[1.22, 0.16, 0.26]} /><meshStandardMaterial color="#3f2718" roughness={0.88} /></mesh>
-          <mesh position={[0, -0.64, 0.22]}><boxGeometry args={[1.18, 0.14, 0.36]} /><meshStandardMaterial color="#4d311e" roughness={0.88} /></mesh>
-        </group>
-      ))}
-      <mesh position={[0, 1.07, 0.12]}><boxGeometry args={[1.08, 2.12, 0.1]} /><meshStandardMaterial color="#422a1d" roughness={0.9} /></mesh>
-      <mesh position={[0, 2.24, 0.19]}><boxGeometry args={[1.48, 0.2, 0.27]} /><meshStandardMaterial color="#9e7048" roughness={0.9} /></mesh>
-      <mesh position={[0, 2.39, 0.21]}><boxGeometry args={[facade.width, 0.12, 0.54]} /><meshStandardMaterial color="#754b30" roughness={0.95} /></mesh>
-      <mesh position={[0, 4.45, 0.18]}><boxGeometry args={[facade.width, 0.18, 0.34]} /><meshStandardMaterial color="#986d48" roughness={0.9} /></mesh>
+      <YatraProp name="dhwakha_carved_doorway" y={0} z={0.06} scale={doorScale} />
+      <YatraProp name="sanjhya_bay_window" x={-winX} y={winY} z={0.03} scale={winScale} />
+      <YatraProp name="carved_lattice_window" x={winX} y={winY} z={0.03} scale={winScale} />
+      <mesh position={[0, 4.45, 0.18]}><boxGeometry args={[facade.faceWidth, 0.18, 0.34]} /><meshStandardMaterial color="#986d48" roughness={0.9} /></mesh>
     </group>
   );
+}
+
+// Upgrades the nearest real OSM residential footprint with a detailed Newari
+// GLB house aligned to its mapped footprint. Collision remains OSM-based.
+function HeroNewariBuilding({ way }: { way: OSMWay }) {
+  const info = useMemo(() => {
+    const f = facadeOf(way);
+    if (!f) return null;
+    const height = buildingHeight(way.tags ?? {}, way.id);
+    const name = height > 6.5 ? 'bahal_house_3storey' : 'townhouse_2storey';
+    const base = name === 'bahal_house_3storey' ? [6.54, 6.01, 4.968] : [4.14, 4.56, 4.34];
+    const sx = THREE.MathUtils.clamp(f.width / base[0], 0.6, 2.2);
+    const sy = THREE.MathUtils.clamp(height / base[1], 0.65, 2.6);
+    const sz = THREE.MathUtils.clamp(f.depth / base[2], 0.6, 2.2);
+    return { name, f, scale: [sx, sy, sz] as [number, number, number] };
+  }, [way]);
+  if (!info) return null;
+  return (
+    <YatraProp
+      name={info.name}
+      x={info.f.x - Math.sin(info.f.yaw) * 0.035}
+      y={info.f.baseY}
+      z={info.f.z - Math.cos(info.f.yaw) * 0.035}
+      yaw={info.f.yaw}
+      scale={info.scale}
+    />
+  );
+}
+
+function heroHouseEligible(way: OSMWay | null): boolean {
+  if (!way) return false;
+  const f = facadeOf(way);
+  if (!f) return false;
+  return f.width >= 4 && f.width <= 18 && f.depth >= 3 && f.depth <= 14;
 }
 
 const ROAD_CLASS_WIDTHS: Array<[RegExp, number]> = [
@@ -1411,51 +1457,60 @@ function DurbarPlazaLife({ center }: { center: [number, number] }) {
     ].map((s) => ({ x: cx + s.dx, z: cz + s.dz, y: groundHeight(cx + s.dx, cz + s.dz), color: s.color })),
     [cx, cz],
   );
-  // Note: add a couple of grounded vendor actors beside Durbar umbrellas
+  // Detailed Kathmandu Pack characters beside the Durbar market stalls
   const vendors = useMemo(
     () => [
-      { x: cx - 15.2, z: cz - 6.6, yaw: 0.4, color: '#8f3a2e' },
-      { x: cx - 3.4, z: cz - 11.4, yaw: -0.2, color: '#2b5878' },
-      { x: cx + 4.8, z: cz - 10.6, yaw: 0.1, color: '#6b4f32' },
-      { x: cx + 11.5, z: cz - 7.6, yaw: -0.4, color: '#3b6844' },
+      { x: cx - 15.2, z: cz - 6.6, yaw: 0.4, name: 'vegetable_vendor' },
+      { x: cx - 3.4, z: cz - 11.4, yaw: -0.2, name: 'shopkeeper_uncle' },
+      { x: cx + 4.8, z: cz - 10.6, yaw: 0.1, name: 'newari_musician' },
+      { x: cx + 11.5, z: cz - 7.6, yaw: -0.4, name: 'grandmother_red_sari' },
     ].map((v) => ({ ...v, y: groundHeight(v.x, v.z) })),
     [cx, cz],
   );
+  const glbStalls: Record<number, string> = { 1: 'chiya_cart', 5: 'momo_stall' };
   const shrineY = groundHeight(cx - 2, cz - 18);
+  const plazaPieces = useMemo(
+    () => [
+      { name: 'mani_prayer_wheel_wall', dx: -9, dz: -18, yaw: 0.2, scale: 1 },
+      { name: 'guardian_lion_pair', dx: -4.5, dz: -15.6, yaw: 0.1, scale: 1 },
+      { name: 'dhunge_dhara_stone_spout', dx: 5.5, dz: -17, yaw: -0.4, scale: 1 },
+      { name: 'brass_butter_lamp_stand', dx: 1.6, dz: -15.8, yaw: 0, scale: 1 },
+      { name: 'ganesh_street_shrine', dx: 10, dz: -16, yaw: -0.5, scale: 1.1 },
+      { name: 'tuki_lantern_post', dx: -13, dz: -16, yaw: 0, scale: 1 },
+      { name: 'tuki_lantern_post', dx: 13, dz: -13, yaw: 0, scale: 1 },
+    ].map((p) => ({ ...p, x: cx + p.dx, z: cz + p.dz, y: groundHeight(cx + p.dx, cz + p.dz) })),
+    [cx, cz],
+  );
   return (
     <group>
       {vendors.map((v, idx) => (
-        <group key={`v-${idx}`} position={[v.x, v.y, v.z]} rotation={[0, v.yaw, 0]}>
-          <mesh position={[0, 0.9, 0]} castShadow><capsuleGeometry args={[0.2, 0.62, 3, 7]} /><meshStandardMaterial color={v.color} roughness={0.9} /></mesh>
-          <mesh position={[0, 1.56, 0]} castShadow><sphereGeometry args={[0.16, 10, 8]} /><meshStandardMaterial color="#b9855d" roughness={0.86} /></mesh>
-          <mesh position={[-0.1, 0.35, 0]}><capsuleGeometry args={[0.075, 0.48, 2, 5]} /><meshStandardMaterial color="#2f343b" roughness={0.95} /></mesh>
-          <mesh position={[0.1, 0.35, 0]}><capsuleGeometry args={[0.075, 0.48, 2, 5]} /><meshStandardMaterial color="#2f343b" roughness={0.95} /></mesh>
-        </group>
+        <YatraProp key={`v-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} />
+      ))}
+      {plazaPieces.map((p, idx) => (
+        <YatraProp key={`p-${idx}`} name={p.name} x={p.x} y={p.y} z={p.z} yaw={p.yaw} scale={p.scale} />
       ))}
       {/* Colorful Durbar Square market umbrellas & stalls */}
       {stalls.map((stall, index) => (
-        <group key={index} position={[stall.x, stall.y, stall.z]}>
-          {/* Wooden table + wares */}
-          <mesh position={[0, 0.42, 0]} castShadow>
-            <boxGeometry args={[1.9, 0.84, 1.1]} />
-            <meshStandardMaterial color="#3c4c57" roughness={0.85} />
-          </mesh>
-          <mesh position={[-0.4, 0.92, 0]} castShadow><sphereGeometry args={[0.22, 8, 6]} /><meshStandardMaterial color="#d8a33a" roughness={0.8} /></mesh>
-          <mesh position={[0.15, 0.92, 0.1]} castShadow><sphereGeometry args={[0.2, 8, 6]} /><meshStandardMaterial color="#c93e2e" roughness={0.8} /></mesh>
-          <mesh position={[0.55, 0.92, -0.05]} castShadow><sphereGeometry args={[0.18, 8, 6]} /><meshStandardMaterial color="#4e8c44" roughness={0.8} /></mesh>
-          {/* Umbrella pole & canopy */}
-          <mesh position={[0, 1.45, 0]} castShadow><cylinderGeometry args={[0.04, 0.05, 2.2, 6]} /><meshStandardMaterial color="#4a3a2a" roughness={0.8} /></mesh>
-          <mesh position={[0, 2.55, 0]} castShadow><coneGeometry args={[1.75, 0.55, 8]} /><meshStandardMaterial color={stall.color} roughness={0.78} side={THREE.DoubleSide} /></mesh>
-        </group>
+        glbStalls[index] ? (
+          <YatraProp key={index} name={glbStalls[index]} x={stall.x} y={stall.y} z={stall.z} yaw={index === 5 ? -0.3 : 0.2} />
+        ) : (
+          <group key={index} position={[stall.x, stall.y, stall.z]}>
+            {/* Wooden table + wares */}
+            <mesh position={[0, 0.42, 0]} castShadow>
+              <boxGeometry args={[1.9, 0.84, 1.1]} />
+              <meshStandardMaterial color="#3c4c57" roughness={0.85} />
+            </mesh>
+            <mesh position={[-0.4, 0.92, 0]} castShadow><sphereGeometry args={[0.22, 8, 6]} /><meshStandardMaterial color="#d8a33a" roughness={0.8} /></mesh>
+            <mesh position={[0.15, 0.92, 0.1]} castShadow><sphereGeometry args={[0.2, 8, 6]} /><meshStandardMaterial color="#c93e2e" roughness={0.8} /></mesh>
+            <mesh position={[0.55, 0.92, -0.05]} castShadow><sphereGeometry args={[0.18, 8, 6]} /><meshStandardMaterial color="#4e8c44" roughness={0.8} /></mesh>
+            {/* Umbrella pole & canopy */}
+            <mesh position={[0, 1.45, 0]} castShadow><cylinderGeometry args={[0.04, 0.05, 2.2, 6]} /><meshStandardMaterial color="#4a3a2a" roughness={0.8} /></mesh>
+            <mesh position={[0, 2.55, 0]} castShadow><coneGeometry args={[1.75, 0.55, 8]} /><meshStandardMaterial color={stall.color} roughness={0.78} side={THREE.DoubleSide} /></mesh>
+          </group>
+        )
       ))}
-      {/* Traditional Basantapur brick shrine pavilion (pati kiosk) */}
-      <group position={[cx - 2, shrineY, cz - 18]}>
-        <mesh position={[0, 0.25, 0]} castShadow receiveShadow><boxGeometry args={[4.4, 0.5, 4.4]} /><meshStandardMaterial color="#807a70" roughness={0.95} /></mesh>
-        <mesh position={[0, 1.6, 0]} castShadow receiveShadow><boxGeometry args={[3.4, 2.2, 3.4]} /><meshStandardMaterial color="#964934" roughness={0.9} /></mesh>
-        <mesh position={[0, 1.5, 1.72]}><boxGeometry args={[1.1, 1.6, 0.08]} /><meshStandardMaterial color="#2a1910" roughness={0.88} /></mesh>
-        <mesh position={[0, 3.45, 0]} rotation={[0, Math.PI / 4, 0]} castShadow><coneGeometry args={[3.9, 1.6, 4]} /><meshStandardMaterial color="#4e2e24" roughness={0.88} flatShading /></mesh>
-        <mesh position={[0, 4.45, 0]}><coneGeometry args={[0.18, 0.65, 8]} /><meshStandardMaterial color="#d4a644" metalness={0.78} roughness={0.28} /></mesh>
-      </group>
+      {/* Traditional Basantapur Newari rest pavilion (pati) */}
+      <YatraProp name="pati_square_pavilion" x={cx - 2} y={shrineY} z={cz - 18} yaw={0} />
     </group>
   );
 }
@@ -2128,6 +2183,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     return homes[0] ?? null;
   }, [renderBuildings, chunkFocus]);
   const facadeBuildings = useMemo(() => heroHouse ? detailedBuildings.filter((building) => building.id !== heroHouse.id) : detailedBuildings, [detailedBuildings, heroHouse]);
+  const heroBuildingEligible = !LOW_POWER && heroHouseEligible(heroHouse);
   const treeBuildings = useMemo(() => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 140 : 190), [spatialIndex, chunkFocus]);
   const streetPropRoads = useMemo(() => roads.filter((road) => (road.geometry ?? []).some((point) => {
     const [x, z] = localPoint(point);
@@ -2768,12 +2824,15 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       <Water items={realWater} />
       <group>
         {renderBuildings.map((way) => (
-          <Building key={way.id} way={way} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
+          heroBuildingEligible && heroHouse && way.id === heroHouse.id ? null : (
+            <Building key={way.id} way={way} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
+          )
         ))}
       </group>
+      {heroBuildingEligible && heroHouse && <HeroNewariBuilding way={heroHouse} />}
       {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 260)} />}
       <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} />
-      <HeroHouseFront way={heroHouse} />
+      <HeroHouseFront way={heroBuildingEligible ? null : heroHouse} />
       <StreetTrees roads={roads} nearbyBuildings={treeBuildings} />
       <StreetKit roads={streetPropRoads} focus={chunkFocus} detailRadius={LOW_POWER ? 78 : 112} toLocal={toLocal} groundY={groundHeight} collides={collidesCb} widthOf={widthOfCb} dusk={dusk} polesRef={poleRef} teaStallsRef={teaStallsRef} lowPower={LOW_POWER} />
       <Life roads={roads} toLocal={toLocal} groundY={groundHeight} widthOf={widthOfCb} plaza={[durbarCenter[0], durbarCenter[1]]} lifeRef={lifeRef} collides={collidesCb} lowPower={LOW_POWER} />

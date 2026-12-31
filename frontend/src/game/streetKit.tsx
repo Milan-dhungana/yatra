@@ -21,6 +21,10 @@ function hash01(n: number) {
   return s - Math.floor(s);
 }
 
+function faceYawOf(nx: number, nz: number, side: number) {
+  return Math.atan2(-nx * side, -nz * side);
+}
+
 type Mat4 = THREE.Matrix4;
 function makeDummy() { return new THREE.Object3D(); }
 
@@ -75,7 +79,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     const potM: Mat4[] = [], plantM: Mat4[] = [];
     const heroProps: Array<{ key: string; name: string; x: number; y: number; z: number; yaw: number }> = [];
     const teaStalls: { x: number; z: number }[] = [];
-    let teaCount = 0, fruitCount = 0, flagCount = 0, lampCount = 0;
+    let teaCount = 0, fruitCount = 0, flagCount = 0, lampCount = 0, kioskCount = 0, shelterCount = 0, parkedCount = 0;
     const dummyAt = (x: number, z: number, y: number, yaw: number, sx = 1, sy = 1, sz = 1, rx = 0) => {
       dummy.position.set(x, y, z); dummy.rotation.set(rx, yaw, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
       return dummy.matrix.clone();
@@ -177,14 +181,17 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 1.2));
           if (!collides(px, pz, 1.2) && !nearJunction(px, pz, 8)) {
             const gy = groundY(px, pz);
-            const faceYaw = Math.atan2(-nx * side, -nz * side);
+            const faceYaw = faceYawOf(nx, nz, side);
             const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 80;
             if (near && teaCount < 4 && hash01(road.id * 5 + i) > 0.45) {
-              heroProps.push({ key: `tea-${road.id}-${i}`, name: 'tea_stall', x: px, y: gy, z: pz, yaw: faceYaw });
+              const stallPool = ['tea_stall', 'chiya_cart', 'momo_stall', 'street_food_cart'];
+              const stallName = stallPool[Math.floor(hash01(road.id * 13 + i * 3) * stallPool.length)];
+              heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw });
               teaStalls.push({ x: px, z: pz });
               teaCount++;
             } else if (near && fruitCount < 3 && hash01(road.id * 9 + i) > 0.5) {
-              heroProps.push({ key: `fruit-${road.id}-${i}`, name: 'fruit_cart', x: px, y: gy, z: pz, yaw: faceYaw });
+              const cartName = hash01(road.id * 19 + i) > 0.5 ? 'vegetable_vendor_cart' : 'fruit_cart';
+              heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw });
               fruitCount++;
             } else {
               stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
@@ -198,7 +205,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           const mx2 = ax + dx * 0.5, mz2 = az + dz * 0.5;
           if (Math.hypot(mx2 - focus.x, mz2 - focus.z) < 90 && !nearJunction(mx2, mz2, 8)) {
             const gy = groundY(mx2, mz2);
-            heroProps.push({ key: `flag-${road.id}-${i}`, name: 'prayer_flags', x: mx2, y: gy + 4.4, z: mz2, yaw: Math.atan2(nx, nz) });
+            heroProps.push({ key: `flag-${road.id}-${i}`, name: 'prayer_flags_and_lanterns', x: mx2, y: gy + 3.4, z: mz2, yaw: Math.atan2(nx, nz) });
             flagCount++;
           }
         }
@@ -206,8 +213,33 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
         if (!lowPower && lampCount < 6 && w >= 6.5 && len > 24 && h > 0.18 && h < 0.32) {
           const [px, pz] = edge(ax + dx * 0.35, az + dz * 0.35, side * (w / 2 + 0.8));
           if (!collides(px, pz, 0.7) && !nearJunction(px, pz, 7) && Math.hypot(px - focus.x, pz - focus.z) < 85) {
-            heroProps.push({ key: `lamp-${road.id}-${i}`, name: 'streetlight', x: px, y: groundY(px, pz), z: pz, yaw: Math.atan2(-nx * side, -nz * side) });
+            const lampName = hash01(road.id * 3 + i * 7) > 0.45 ? 'street_lamp_modern' : 'tuki_lantern_post';
+            heroProps.push({ key: `lamp-${road.id}-${i}`, name: lampName, x: px, y: groundY(px, pz), z: pz, yaw: Math.atan2(-nx * side, -nz * side) });
             lampCount++;
+          }
+        }
+        // Roadside paan/beedi kiosk and bus shelter from the Kathmandu pack
+        if (!lowPower && kioskCount < 2 && w >= 6 && len > 26 && h > 0.62 && h < 0.78) {
+          const [px, pz] = edge(ax + dx * 0.55, az + dz * 0.55, side * (w / 2 + 1.5));
+          if (!collides(px, pz, 1.4) && !nearJunction(px, pz, 9) && Math.hypot(px - focus.x, pz - focus.z) < 75) {
+            heroProps.push({ key: `kiosk-${road.id}-${i}`, name: 'paan_kiosk', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side) });
+            kioskCount++;
+          }
+        }
+        if (!lowPower && shelterCount < 1 && w >= 7 && len > 30 && h > 0.55 && h < 0.62) {
+          const [px, pz] = edge(ax + dx * 0.42, az + dz * 0.42, side * (w / 2 + 1.7));
+          if (!collides(px, pz, 2.0) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
+            heroProps.push({ key: `shelter-${road.id}-${i}`, name: 'bus_shelter', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side) });
+            shelterCount++;
+          }
+        }
+        // Parked Kathmandu taxi / tempo safely off the carriageway
+        if (!lowPower && parkedCount < 2 && w >= 7 && len > 28 && h > 0.04 && h < 0.14) {
+          const [px, pz] = edge(ax + dx * 0.72, az + dz * 0.72, side * (w / 2 + 1.85));
+          if (!collides(px, pz, 1.5) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
+            const veh = hash01(road.id * 23 + i) > 0.5 ? 'kathmandu_taxi' : 'tempo_three_wheeler';
+            heroProps.push({ key: `parked-${road.id}-${i}`, name: veh, x: px, y: groundY(px, pz), z: pz, yaw: yaw + (hash01(road.id + i) - 0.5) * 0.12 });
+            parkedCount++;
           }
         }
         // parked scooter at the kerb

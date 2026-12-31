@@ -19,6 +19,14 @@
 - Direct throttle, steering, braking, boost and wheelie controls over the real 3D map, plus route guidance, moving map camera and responsive touch controls.
 - Django project scaffold, player profile model and versioned profile API.
 
+## Kathmandu Valley 3D asset pack integration
+
+- Added 119 metric GLB models from the supplied `kathmandu_3d_assets.zip` under `frontend/public/models/yatra/kathmandu/` and registered them into the existing `manifest.json` (62 v4 + 119 new = 181 assets) via `tools/assets/register_kathmandu_pack.py`; no loader changes required.
+- `temples.tsx` maps real OSM religious landmark names to authentic models (`boudha_style_stupa`, `pagoda_temple_3tier`, `mani_prayer_wheel_wall`, `ganesh_street_shrine`, `stone_chaitya`, `dhunge_dhara_stone_spout`, `pati_resthouse`, `sattal_2storey_shelter`, `bahal_gateway_arch`, etc.) with procedural fallbacks.
+- `BasantapurWorld.tsx` upgrades the nearest eligible OSM residential footprint with a footprint-aligned Newari GLB house (`HeroNewariBuilding`, OSM collision retained), replaces the hero facade with carved `dhwakha_carved_doorway` + `sanjhya_bay_window` + `carved_lattice_window`, and fills Durbar Square with a `pati_square_pavilion`, prayer-wheel wall, guardian lions, water spout, butter-lamp stand, Ganesh shrine, lantern posts, GLB vendors and market carts.
+- `streetKit.tsx` mixes in `chiya_cart`, `momo_stall`, `street_food_cart`, `vegetable_vendor_cart`, `paan_kiosk`, `bus_shelter`, `prayer_flags_and_lanterns`, `street_lamp_modern`, `tuki_lantern_post`, `kathmandu_taxi`, and `tempo_three_wheeler` as bounded near-camera GLB props (low-power safe).
+- Verified: `npm run typecheck`, `npm run build`, and Three.js `GLTFLoader.parse` across all 119 new GLBs.
+
 ## Known gaps
 
 - Default Maptoolkit community map and OSRM demo endpoints are not production SLAs. Production/high-volume use needs an eligible Maptoolkit plan and a dedicated routing provider or Mapbox credentials.
