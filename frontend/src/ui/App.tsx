@@ -85,6 +85,9 @@ export default function App() {
   const clearDiscoveryToast = useGame((s) => s.clearDiscoveryToast);
   const xp = useGame((s) => s.xp);
   const interactionPrompt = useGame((s) => s.interactionPrompt);
+  const dialogue = useGame((s) => s.dialogue);
+  const advanceDialogue = useGame((s) => s.advanceDialogue);
+  const closeDialogue = useGame((s) => s.closeDialogue);
   const destinationId = useGame((s) => s.destinationId);
   const cityId = useGame((s) => s.cityId);
   const paused = useGame((s) => s.paused);
@@ -322,6 +325,24 @@ export default function App() {
         >
           <kbd>E</kbd> · {interactionPrompt.label}
         </button>}
+        {dialogue && <section
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Conversation with ${dialogue.speaker}`}
+          className="npc-dialogue"
+          onClick={advanceDialogue}
+        >
+          <div className="npc-dialogue-avatar">य</div>
+          <div className="npc-dialogue-copy">
+            <small>{dialogue.role}</small>
+            <b>{dialogue.speaker}</b>
+            <p>{dialogue.lines[dialogue.line]}</p>
+            <button type="button" onClick={(event) => { event.stopPropagation(); advanceDialogue(); }}>
+              {dialogue.line + 1 >= dialogue.lines.length ? 'Namaste · Close' : 'Continue'} <span>→</span>
+            </button>
+          </div>
+          <button type="button" className="npc-dialogue-close" aria-label="Close dialogue" onClick={(event) => { event.stopPropagation(); closeDialogue(); }}>×</button>
+        </section>}
         {discoveryToast && <div
           role="status"
           style={{ position: 'fixed', top: '160px', left: '50%', transform: 'translateX(-50%)', zIndex: 8, padding: '10px 18px', borderRadius: '10px', background: 'rgba(24,22,19,.92)', border: '1px solid rgba(241,184,107,.75)', color: '#fff2dc', textAlign: 'center', boxShadow: '0 8px 26px rgba(0,0,0,.4)' }}

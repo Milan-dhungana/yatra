@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { upgradeYatraGltfMaterials } from './assetMaterials';
 
 export type YatraCategory =
   | 'two_wheeler'
@@ -38,6 +39,17 @@ export type YatraInstance = {
   update: (dt: number, speedMs?: number) => void;
   dispose: () => void;
 };
+
+export function fitModelToHeight(object: THREE.Object3D, targetHeight: number) {
+  object.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3().setFromObject(object);
+  const height = bounds.getSize(new THREE.Vector3()).y;
+  const factor = height > 0 ? targetHeight / height : 1;
+  return {
+    scale: object.scale.clone().multiplyScalar(factor),
+    groundOffset: Number.isFinite(bounds.min.y) ? -bounds.min.y * factor : 0,
+  };
+}
 
 export type BikeVariant = 'classic' | 'red' | 'ridehail' | 'scooter';
 
@@ -96,6 +108,7 @@ export async function loadYatraModel(name: string): Promise<{ gltf: GLTF; meta: 
     p = loader
       .loadAsync(`${BASE_URL}${meta.file}`)
       .then((gltf) => {
+        upgradeYatraGltfMaterials(gltf);
         resolvedGltf.set(name, gltf);
         return gltf;
       })
@@ -250,14 +263,14 @@ export const TRAFFIC_GLB_MAP: Record<number, string> = {
 // Richer rotating variety pool so nearby vehicles show diverse real Nepal models
 export const TRAFFIC_GLB_VARIANTS: Record<number, readonly string[]> = {
   0: ['motorcycle_red', 'motorcycle_ridehail'],
-  1: ['scooter_white', 'scooter_red'],
+  1: ['scooter_white', 'scooter_red', 'delivery_scooter_with_rider'],
   2: ['car_hatchback', 'car_sedan', 'car_compact_ev_suv'],
-  3: ['taxi'],
-  4: ['safa_tempo'],
+  3: ['taxi', 'kathmandu_taxi'],
+  4: ['safa_tempo', 'tempo_three_wheeler'],
   5: ['microbus'],
   6: ['bus_city_green', 'bus_local_blue', 'bus_tourist_coach'],
   7: ['jeep_4x4', 'jeep_hill_green'],
-  8: ['cycle_rickshaw'],
+  8: ['cycle_rickshaw', 'kathmandu_cycle_rickshaw'],
 };
 
 export const PEDESTRIAN_GLB_VARIANTS = [
@@ -273,10 +286,24 @@ export const PEDESTRIAN_GLB_VARIANTS = [
   'person_office',
   'person_porter_doko',
   'person_traffic_police',
+  'college_student',
+  'young_commuter',
+  'shopkeeper_uncle',
+  'traffic_police',
+  'elderly_man_daura',
+  'grandmother_red_sari',
+  'grandmother_makasi',
+  'buddhist_monk',
+  'apron_porter',
+  'street_sweeper',
+  'trekking_tourist',
+  'vegetable_vendor',
+  'motorcycle_courier',
+  'taxi_driver',
 ] as const;
 
 export const BIKE_VARIANT_GLB: Record<BikeVariant, string | null> = {
-  classic: null, // uses existing /assets/models/road-motorcycle.glb + RiderModel
+  classic: null,
   red: 'motorcycle_red',
   ridehail: 'motorcycle_ridehail',
   scooter: 'scooter_white',

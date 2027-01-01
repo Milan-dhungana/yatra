@@ -212,17 +212,19 @@ function updateSuspension(
   // positive extends front slightly under hard acceleration (launch squat).
   const brakeDiveForce = brake ? -1.65 : 0;
   const throttleSquatForce = forwardAccel > 0.5 ? Math.min(0.65, forwardAccel * 0.065) : 0;
-  const springForce = -SUSPENSION_STIFFNESS * displacement;
-  const dampingForce = -SUSPENSION_DAMPING * velocity;
-  const accel = springForce + dampingForce + brakeDiveForce + throttleSquatForce;
 
   // Sub-step for stability with variable frame times
   const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {
+    const springForce = -SUSPENSION_STIFFNESS * displacement;
+    const dampingForce = -SUSPENSION_DAMPING * velocity;
+    const accel = springForce + dampingForce + brakeDiveForce + throttleSquatForce;
     velocity += accel * h;
     displacement += velocity * h;
-    displacement = THREE.MathUtils.clamp(displacement, -SUSPENSION_MAX_COMPRESS, SUSPENSION_MAX_EXTEND);
+    const bounded = THREE.MathUtils.clamp(displacement, -SUSPENSION_MAX_COMPRESS, SUSPENSION_MAX_EXTEND);
+    if (bounded !== displacement && Math.sign(velocity) === Math.sign(displacement - bounded)) velocity = 0;
+    displacement = bounded;
   }
   return { displacement, velocity };
 }

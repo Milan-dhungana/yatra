@@ -3,10 +3,13 @@ import * as THREE from 'three';
 import { useYatraSpawn } from './yatraAssets';
 import { createKathmanduPbrSet } from './kathmanduTextures';
 
-function HeroProp({ name, x, y, z, yaw }: { name: string; x: number; y: number; z: number; yaw: number }) {
+function HeroProp({ name, x, y, z, yaw, scale = 1 }: {
+  name: string; x: number; y: number; z: number; yaw: number;
+  scale?: number | [number, number, number];
+}) {
   const inst = useYatraSpawn(name, { castShadow: true });
   if (!inst) return null;
-  return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} />;
+  return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} scale={scale} />;
 }
 
 // Reusable street kit (~10 pieces), scattered deterministically along the
@@ -77,9 +80,13 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     const stallCounterM: Mat4[] = [], stallCanopyM: Mat4[] = [], stallCanopyColors: string[] = [];
     const scooterBodyM: Mat4[] = [], scooterWheelM: Mat4[] = [], scooterColors: string[] = [];
     const potM: Mat4[] = [], plantM: Mat4[] = [];
-    const heroProps: Array<{ key: string; name: string; x: number; y: number; z: number; yaw: number }> = [];
+    const heroProps: Array<{ key: string; name: string; x: number; y: number; z: number; yaw: number; radius: number; scale?: number | [number, number, number] }> = [];
     const teaStalls: { x: number; z: number }[] = [];
-    let teaCount = 0, fruitCount = 0, flagCount = 0, lampCount = 0, kioskCount = 0, shelterCount = 0, parkedCount = 0;
+    let teaCount = 0, fruitCount = 0, vendorCount = 0, flagCount = 0, lampCount = 0, kioskCount = 0, shelterCount = 0, parkedCount = 0, furnitureCount = 0;
+    // Keep hero GLB props separated from each other (and from buildings).
+    const propClear = (x: number, z: number, r: number, checkBuildings = true) =>
+      (!checkBuildings || !collides(x, z, r)) &&
+      heroProps.every((p) => Math.hypot(p.x - x, p.z - z) > p.radius + r);
     const dummyAt = (x: number, z: number, y: number, yaw: number, sx = 1, sy = 1, sz = 1, rx = 0) => {
       dummy.position.set(x, y, z); dummy.rotation.set(rx, yaw, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
       return dummy.matrix.clone();
@@ -177,69 +184,121 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           }
         }
         // roadside stall (counter + canopy, upgraded to GLB tea_stall/fruit_cart near camera)
-        if (len > 22 && h > 0.9) {
+        if (len > 18 && h > 0.86) {
           const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 1.2));
           if (!collides(px, pz, 1.2) && !nearJunction(px, pz, 8)) {
             const gy = groundY(px, pz);
             const faceYaw = faceYawOf(nx, nz, side);
-            const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 80;
-            if (near && teaCount < 4 && hash01(road.id * 5 + i) > 0.45) {
-              const stallPool = ['tea_stall', 'chiya_cart', 'momo_stall', 'street_food_cart'];
+            const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 95;
+            if (near && teaCount < 6 && hash01(road.id * 5 + i) > 0.35) {
+              const stallPool = ['tea_stall', 'chiya_cart', 'momo_stall', 'street_food_cart', 'chiya_pasal', 'newari_khaja_ghar', 'kirana_pasal'];
               const stallName = stallPool[Math.floor(hash01(road.id * 13 + i * 3) * stallPool.length)];
-              heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw });
-              teaStalls.push({ x: px, z: pz });
-              teaCount++;
-            } else if (near && fruitCount < 3 && hash01(road.id * 9 + i) > 0.5) {
+              const r = stallName.endsWith('pasal') || stallName === 'newari_khaja_ghar' ? 2.0 : 1.6;
+              if (propClear(px, pz, r)) {
+                heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw, radius: r });
+                if (vendorCount < 5) {
+                  const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
+                  if (propClear(vx, vz, 0.55)) {
+                    const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'person_vendor_woman' : 'shopkeeper_uncle';
+                    heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
+                    vendorCount++;
+                  }
+                }
+                teaStalls.push({ x: px, z: pz });
+                teaCount++;
+              } else if (propClear(px, pz, 1.1)) {
+                stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
+                stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
+                stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
+              }
+            } else if (near && fruitCount < 5 && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
               const cartName = hash01(road.id * 19 + i) > 0.5 ? 'vegetable_vendor_cart' : 'fruit_cart';
-              heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw });
+              heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw, radius: 1.6 });
+              if (vendorCount < 5) {
+                const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
+                if (propClear(vx, vz, 0.55)) {
+                  const vendorName = cartName === 'vegetable_vendor_cart' ? 'vegetable_vendor' : 'person_vendor_woman';
+                  heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
+                  vendorCount++;
+                }
+              }
               fruitCount++;
-            } else {
+            } else if (propClear(px, pz, 1.1)) {
               stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
               stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
               stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
             }
           }
         }
-        // overhead prayer flags across narrow streets & alleys
+        // Overhead prayer flags spanning the alley: ground-mounted posts at
+        // x=+/-2.2 in local space, so they sit on the kerbs and local X must
+        // cross the road (yaw = road tangent direction).
         if (!lowPower && flagCount < 4 && w <= 7.5 && len > 18 && h > 0.35 && h < 0.48) {
           const mx2 = ax + dx * 0.5, mz2 = az + dz * 0.5;
           if (Math.hypot(mx2 - focus.x, mz2 - focus.z) < 90 && !nearJunction(mx2, mz2, 8)) {
             const gy = groundY(mx2, mz2);
-            heroProps.push({ key: `flag-${road.id}-${i}`, name: 'prayer_flags_and_lanterns', x: mx2, y: gy + 3.4, z: mz2, yaw: Math.atan2(nx, nz) });
+            const span = Math.max(4.4, w + 1.6);
+            heroProps.push({
+              key: `flag-${road.id}-${i}`, name: 'prayer_flags_and_lanterns',
+              x: mx2, y: gy, z: mz2, yaw: Math.atan2(dx, dz),
+              scale: [span / 4.4, 1, 1], radius: span / 2 + 0.4,
+            });
             flagCount++;
           }
         }
-        // GLB streetlights on wider roads near the camera
+        // GLB streetlights on wider roads near the camera. street_lamp_modern
+        // has its arm along local +X; aim that arm across the kerb toward the road.
         if (!lowPower && lampCount < 6 && w >= 6.5 && len > 24 && h > 0.18 && h < 0.32) {
           const [px, pz] = edge(ax + dx * 0.35, az + dz * 0.35, side * (w / 2 + 0.8));
-          if (!collides(px, pz, 0.7) && !nearJunction(px, pz, 7) && Math.hypot(px - focus.x, pz - focus.z) < 85) {
-            const lampName = hash01(road.id * 3 + i * 7) > 0.45 ? 'street_lamp_modern' : 'tuki_lantern_post';
-            heroProps.push({ key: `lamp-${road.id}-${i}`, name: lampName, x: px, y: groundY(px, pz), z: pz, yaw: Math.atan2(-nx * side, -nz * side) });
+          const lampName = hash01(road.id * 3 + i * 7) > 0.45 ? 'street_lamp_modern' : 'tuki_lantern_post';
+          if (propClear(px, pz, 0.9) && !nearJunction(px, pz, 7) && Math.hypot(px - focus.x, pz - focus.z) < 85) {
+            const lampYaw = lampName === 'street_lamp_modern'
+              ? Math.atan2(nz * side, -nx * side)
+              : faceYawOf(nx, nz, side);
+            heroProps.push({ key: `lamp-${road.id}-${i}`, name: lampName, x: px, y: groundY(px, pz), z: pz, yaw: lampYaw, radius: 0.9 });
             lampCount++;
           }
         }
         // Roadside paan/beedi kiosk and bus shelter from the Kathmandu pack
         if (!lowPower && kioskCount < 2 && w >= 6 && len > 26 && h > 0.62 && h < 0.78) {
           const [px, pz] = edge(ax + dx * 0.55, az + dz * 0.55, side * (w / 2 + 1.5));
-          if (!collides(px, pz, 1.4) && !nearJunction(px, pz, 9) && Math.hypot(px - focus.x, pz - focus.z) < 75) {
-            heroProps.push({ key: `kiosk-${road.id}-${i}`, name: 'paan_kiosk', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side) });
+          if (propClear(px, pz, 1.3) && !nearJunction(px, pz, 9) && Math.hypot(px - focus.x, pz - focus.z) < 75) {
+            heroProps.push({ key: `kiosk-${road.id}-${i}`, name: 'paan_kiosk', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 1.3 });
             kioskCount++;
           }
         }
         if (!lowPower && shelterCount < 1 && w >= 7 && len > 30 && h > 0.55 && h < 0.62) {
           const [px, pz] = edge(ax + dx * 0.42, az + dz * 0.42, side * (w / 2 + 1.7));
-          if (!collides(px, pz, 2.0) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
-            heroProps.push({ key: `shelter-${road.id}-${i}`, name: 'bus_shelter', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side) });
+          if (propClear(px, pz, 2.1) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
+            heroProps.push({ key: `shelter-${road.id}-${i}`, name: 'bus_shelter', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 2.1 });
             shelterCount++;
           }
         }
         // Parked Kathmandu taxi / tempo safely off the carriageway
         if (!lowPower && parkedCount < 2 && w >= 7 && len > 28 && h > 0.04 && h < 0.14) {
           const [px, pz] = edge(ax + dx * 0.72, az + dz * 0.72, side * (w / 2 + 1.85));
-          if (!collides(px, pz, 1.5) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
+          if (propClear(px, pz, 1.9) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
             const veh = hash01(road.id * 23 + i) > 0.5 ? 'kathmandu_taxi' : 'tempo_three_wheeler';
-            heroProps.push({ key: `parked-${road.id}-${i}`, name: veh, x: px, y: groundY(px, pz), z: pz, yaw: yaw + (hash01(road.id + i) - 0.5) * 0.12 });
+            heroProps.push({ key: `parked-${road.id}-${i}`, name: veh, x: px, y: groundY(px, pz), z: pz, yaw: yaw + (hash01(road.id + i) - 0.5) * 0.12, radius: 1.9 });
             parkedCount++;
+          }
+        }
+        // Kathmandu street furniture on the footpath (bounded, collision-safe)
+        if (!lowPower && furnitureCount < 4 && w >= 6 && len > 22 && h > 0.06 && h < 0.92) {
+          const at = 0.25 + (furnitureCount % 3) * 0.22;
+          const [px, pz] = edge(ax + dx * at, az + dz * at, side * (w / 2 + 1.45));
+          const pick = hash01(road.id * 31 + i * 5);
+          const item = pick > 0.78 ? 'wheelie_bin_hub'
+            : pick > 0.56 ? 'public_drinking_tap'
+            : pick > 0.34 ? 'water_tank_street_stand'
+            : 'kathmandu_cycle_rickshaw';
+          const r = item === 'wheelie_bin_hub' || item === 'kathmandu_cycle_rickshaw' ? 1.6 : 1.0;
+          if (propClear(px, pz, r) && !nearJunction(px, pz, 8) && Math.hypot(px - focus.x, pz - focus.z) < 72) {
+            heroProps.push({
+              key: `furn-${road.id}-${i}`, name: item, x: px, y: groundY(px, pz), z: pz,
+              yaw: item === 'kathmandu_cycle_rickshaw' ? yaw : faceYawOf(nx, nz, side), radius: r,
+            });
+            furnitureCount++;
           }
         }
         // parked scooter at the kerb
@@ -329,7 +388,11 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     }
     const wireGeo = new THREE.BufferGeometry();
     wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
-    return { poles, heroProps, teaStalls, poleM, crossM, transM, lampArmM, lampHeadM, shutterM, awningM, signM, signPostM, crateM, binM, bollardM, stallCounterM, stallCanopyM, stallCanopyColors, scooterBodyM, scooterWheelM, scooterColors, potM, plantM, wireGeo };
+    // Drop any hero prop that ended up on top of a procedural utility pole.
+    const safeHeroProps = poles.length
+      ? heroProps.filter((p) => p.name === 'prayer_flags_and_lanterns' || poles.every((pole) => Math.hypot(pole.x - p.x, pole.z - p.z) > p.radius + 0.4))
+      : heroProps;
+    return { poles, heroProps: safeHeroProps, teaStalls, poleM, crossM, transM, lampArmM, lampHeadM, shutterM, awningM, signM, signPostM, crateM, binM, bollardM, stallCounterM, stallCanopyM, stallCanopyColors, scooterBodyM, scooterWheelM, scooterColors, potM, plantM, wireGeo };
   }, [roads, toLocal, groundY, collides, widthOf, focus, detailRadius, lowPower]);
 
   const refs = {
@@ -418,7 +481,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
         <lineBasicMaterial color="#121214" transparent opacity={0.78} />
       </lineSegments>
       {placed.heroProps.map((prop) => (
-        <HeroProp key={prop.key} name={prop.name} x={prop.x} y={prop.y} z={prop.z} yaw={prop.yaw} />
+        <HeroProp key={prop.key} name={prop.name} x={prop.x} y={prop.y} z={prop.z} yaw={prop.yaw} scale={prop.scale} />
       ))}
     </group>
   );

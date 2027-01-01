@@ -8,6 +8,7 @@ export type TimeOfDay = 'morning' | 'golden' | 'dusk';
 export type Weather = 'clear' | 'haze' | 'rain' | 'fog';
 export type PhotoFilter = 'none' | 'warm' | 'noir' | 'vintage' | 'vivid';
 export type RiderStyle = 'he' | 'she';
+export type Dialogue = { speaker: string; role: string; lines: string[]; line: number } | null;
 
 const DISCOVERY_STORAGE_KEY = 'yatra_discovered_landmarks_v1';
 const XP_STORAGE_KEY = 'yatra_xp_v1';
@@ -105,7 +106,8 @@ type GameState = {
   discoveredLandmarks: string[];
   discoveryToast: { name: string; subtitle: string; xp: number } | null;
   xp: number;
-  interactionPrompt: { label: string; kind: 'tea' | 'temple' | 'viewpoint' | 'mount' } | null;
+  interactionPrompt: { label: string; kind: 'tea' | 'temple' | 'viewpoint' | 'mount' | 'npc' } | null;
+  dialogue: Dialogue;
   // Food-delivery game loop
   deliveryPhase: 'idle' | 'toPickup' | 'delivering' | 'failed';
   deliveryOrderIndex: number;
@@ -137,6 +139,9 @@ type GameState = {
   clearDiscoveryToast: () => void;
   addXp: (amount: number) => void;
   setInteractionPrompt: (prompt: GameState['interactionPrompt']) => void;
+  openDialogue: (speaker: string, role: string, lines: string[]) => void;
+  advanceDialogue: () => void;
+  closeDialogue: () => void;
   setDestination: (destinationId: string) => void;
   setCity: (cityId: CityId) => void;
   setPlayerPosition: (playerPosition: Coordinates) => void;
@@ -193,6 +198,7 @@ export const useGame = create<GameState>((set, get) => ({
   discoveryToast: null,
   xp: loadXp(),
   interactionPrompt: null,
+  dialogue: null,
   deliveryPhase: 'idle',
   deliveryOrderIndex: 0,
   deliveryTimeLeft: 0,
@@ -260,6 +266,15 @@ export const useGame = create<GameState>((set, get) => ({
     if (s.interactionPrompt?.label === interactionPrompt?.label && s.interactionPrompt?.kind === interactionPrompt?.kind) return s;
     return { interactionPrompt };
   }),
+  openDialogue: (speaker, role, lines) => set({ dialogue: { speaker, role, lines, line: 0 }, paused: true }),
+  advanceDialogue: () => set((state) => {
+    if (!state.dialogue) return state;
+    if (state.dialogue.line + 1 >= state.dialogue.lines.length) {
+      return { dialogue: null, paused: false };
+    }
+    return { dialogue: { ...state.dialogue, line: state.dialogue.line + 1 } };
+  }),
+  closeDialogue: () => set({ dialogue: null, paused: false }),
   setDestination: (destinationId) => set((state) => ({ destinationId, onFoot: false, routeRequestId: state.routeRequestId + 1, routeStatus: 'loading', routeError: '' })),
   setCity: (cityId) => set((state) => {
     if (state.cityId === cityId) return state;

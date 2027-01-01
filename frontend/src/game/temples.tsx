@@ -220,36 +220,42 @@ export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY:
   );
 }
 
-function YatraLandmarkModel({ name, fallback }: { name: string; fallback: React.ReactNode }) {
+function YatraLandmarkModel({ name, scale = 1, fallback }: { name: string; scale?: number; fallback: React.ReactNode }) {
   const inst = useYatraSpawn(name, { castShadow: true });
   if (!inst) return <>{fallback}</>;
-  return <primitive object={inst.object} />;
+  // Scale only the GLB: procedural fallbacks already have their own real-world size.
+  return <primitive object={inst.object} scale={scale} />;
 }
 
 // Kathmandu Valley GLB pack landmarks mapped from real OSM landmark names.
 // Models are metric (metres, +Z front, ground pivot at y=0) and use a single
-// cached loader through yatraAssets.ts.
+// cached loader through yatraAssets.ts. Scales stay near 1 so shrines placed at
+// OSM point coordinates don't engulf adjacent buildings.
 function landmarkAsset(lm: TempleLandmark): { name: string; scale: number } | null {
   const n = lm.name.toLowerCase();
   const id = Math.abs(lm.id);
-  const vary = 0.9 + (id % 5) * 0.1;
-  if (/dhunge|hiti|spout|stone tap/.test(n)) return { name: 'dhunge_dhara_stone_spout', scale: 1.15 * vary };
+  const vary = 0.9 + (id % 5) * 0.05;
+  if (/dhunge|hiti|spout|stone tap/.test(n)) return { name: 'dhunge_dhara_stone_spout', scale: vary };
   if (/mane|mani|prayer wheel/.test(n)) return { name: 'mani_prayer_wheel_wall', scale: vary };
-  if (/ganesh|ganesha/.test(n)) return { name: 'ganesh_street_shrine', scale: 1.15 * vary };
+  if (/ganesh|ganesha/.test(n)) return { name: 'ganesh_street_shrine', scale: 1.05 * vary };
+  if (/machhindranath|chariot|rath/.test(n)) return { name: 'chariot_wheel_machhindranath', scale: vary };
+  if (/garuda/.test(n)) return { name: 'garuda_pillar', scale: vary };
+  if (/torana/.test(n)) return { name: 'gilded_torana_shrine', scale: vary };
   if (/nandi|bull/.test(n)) return { name: 'roadside_shrine_nandi', scale: vary };
-  if (/bell|ghanta/.test(n)) return { name: 'temple_bell_stone_pillars', scale: vary };
-  if (/chaitya/.test(n)) return { name: 'stone_chaitya', scale: 1.2 * vary };
-  if (/chorten|stupa/.test(n)) return { name: 'boudha_style_stupa', scale: 1.5 * vary };
+  if (/bell|ghanta/.test(n)) return { name: id % 2 ? 'temple_bell_stone_pillars' : 'temple_bell_brick_arch', scale: vary };
+  if (/chaitya/.test(n)) return { name: 'stone_chaitya', scale: 1.05 * vary };
+  if (/chorten/.test(n)) return { name: 'votive_chorten', scale: vary };
+  if (/stupa/.test(n)) return { name: 'boudha_style_stupa', scale: 0.95 * vary };
   if (/pati|sattal|resthouse|rest house|shelter/.test(n)) {
-    return { name: id % 2 ? 'pati_resthouse' : 'sattal_2storey_shelter', scale: vary };
+    return { name: id % 2 ? 'pati_resthouse' : 'sattal_2storey_shelter', scale: 0.85 * vary };
   }
-  if (/bahal|bihar|vihara|monastery/.test(n)) return { name: 'bahal_gateway_arch', scale: 1.15 * vary };
+  if (/bahal|bihar|vihara|monastery/.test(n)) return { name: 'bahal_gateway_arch', scale: vary };
   if (/chautari|pipal|peepal/.test(n)) return { name: 'pipal_chautara_shrine', scale: vary };
   if (/temple|mandir|pagoda|shrine|mahadev|krishna|durbar|devi|bhairav/.test(n)) {
-    return { name: id % 2 ? 'pagoda_temple_3tier' : 'pagoda_temple_shrine_2tier', scale: 1.4 * vary };
+    return { name: id % 2 ? 'pagoda_temple_3tier' : 'pagoda_temple_shrine_2tier', scale: 0.9 * vary };
   }
-  const pick = ['pagoda_temple_shrine_2tier', 'stone_chaitya', 'votive_chorten', 'ganesh_street_shrine', 'mani_prayer_wheel_wall'];
-  return { name: pick[id % pick.length], scale: 1.1 * vary };
+  const pick = ['pagoda_temple_shrine_2tier', 'stone_chaitya', 'votive_chorten', 'ganesh_street_shrine', 'mani_prayer_wheel_wall', 'gilded_torana_shrine', 'stone_pillar_gilded_finial'];
+  return { name: pick[id % pick.length], scale: vary };
 }
 
 export function DharaharaTower({ x, z, groundY }: { x: number; z: number; groundY: (x: number, z: number) => number }) {
@@ -300,8 +306,8 @@ export default function Temples({ landmarks, focus, toLocal, groundY, limit = 4 
         const fallback = isStupa ? <StupaModel /> : (Math.abs(lm.id) % 2 === 0 ? <PagodaTemple pbr={pbr} /> : <ShikharaTemple />);
         const asset = landmarkAsset(lm);
         return (
-          <group key={lm.id} position={[x, groundY(x, z), z]} rotation={[0, yaw, 0]} scale={asset?.scale ?? 1}>
-            {asset ? <YatraLandmarkModel name={asset.name} fallback={fallback} /> : fallback}
+          <group key={lm.id} position={[x, groundY(x, z), z]} rotation={[0, yaw, 0]}>
+            {asset ? <YatraLandmarkModel name={asset.name} scale={asset.scale} fallback={fallback} /> : fallback}
           </group>
         );
       })}

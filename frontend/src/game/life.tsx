@@ -4,7 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import type { RoadLike } from './streetKit';
 import { trafficGeometries } from './trafficModels';
 import { gameEvents, useGame } from './state';
-import { PEDESTRIAN_GLB_VARIANTS, TRAFFIC_GLB_VARIANTS, useYatraSpawn, type YatraInstance } from './yatraAssets';
+import { fitModelToHeight, PEDESTRIAN_GLB_VARIANTS, TRAFFIC_GLB_VARIANTS, useYatraSpawn, type YatraInstance } from './yatraAssets';
 
 // Living streets: walkers, traffic (bikes/scooters/taxis/microbuses/buses/jeeps/tempos),
 // dogs, cows and pigeons. Repeated distant entities use InstancedMesh; near-camera
@@ -272,6 +272,11 @@ function GlbVehicleSlot({
 }) {
   const inst = useYatraSpawn(name, { castShadow: true });
   const fadeMats = useFadeMaterials(inst);
+  const groundOffset = useMemo(() => {
+    if (!inst) return 0;
+    const bounds = new THREE.Box3().setFromObject(inst.object);
+    return Number.isFinite(bounds.min.y) ? -bounds.min.y : 0;
+  }, [inst]);
   useEffect(() => {
     loadedRef.current = Boolean(inst);
     return () => { loadedRef.current = false; };
@@ -284,7 +289,7 @@ function GlbVehicleSlot({
     inst.object.visible = fade > 0.02 && fadeMats.current.length > 0;
     if (!inst.object.visible) return;
     setFadeOpacity(fadeMats.current, fade);
-    inst.object.position.set(pose.x, pose.y, pose.z);
+    inst.object.position.set(pose.x, pose.y + groundOffset, pose.z);
     inst.object.rotation.set(0, pose.yaw, 0);
     inst.update(Math.min(delta, 0.05), pose.speed);
   });
@@ -297,13 +302,19 @@ function GlbActorSlot({
   name,
   poseRef,
   loadedRef,
+  targetHeight,
 }: {
   name: string;
   poseRef: React.MutableRefObject<SlotPose>;
   loadedRef: React.MutableRefObject<boolean>;
+  targetHeight: number;
 }) {
   const inst = useYatraSpawn(name, { castShadow: true, initialClip: 'idle' });
   const fadeMats = useFadeMaterials(inst);
+  const fit = useMemo(() => inst ? fitModelToHeight(inst.object, targetHeight) : { scale: new THREE.Vector3(1, 1, 1), groundOffset: 0 }, [inst, targetHeight]);
+  useEffect(() => {
+    if (inst) inst.object.scale.copy(fit.scale);
+  }, [inst, fit.scale]);
   useEffect(() => {
     loadedRef.current = Boolean(inst);
     return () => { loadedRef.current = false; };
@@ -320,7 +331,7 @@ function GlbActorSlot({
     const moving = Math.abs(pose.speed) > 0.12;
     const bob = moving && !hasWalk ? Math.abs(Math.sin(state.clock.elapsedTime * 6.5 + pose.z)) * 0.045 : 0;
     const tilt = moving && !hasWalk ? Math.sin(state.clock.elapsedTime * 6.5 + pose.z) * 0.04 : 0;
-    inst.object.position.set(pose.x, pose.y + bob, pose.z);
+    inst.object.position.set(pose.x, pose.y + fit.groundOffset + bob, pose.z);
     inst.object.rotation.set(0, pose.yaw, tilt);
     inst.play(moving ? 'walk' : 'idle');
     inst.update(Math.min(delta, 0.05), 0);
@@ -375,8 +386,10 @@ function CrosswalkMarking({ junction, groundY }: { junction: Junction; groundY: 
   );
 }
 
-const WALKERS = 22;
-const VEHICLES = 28;
+export const AMBIENT_PEDESTRIAN_COUNT = 30;
+const WALKERS = AMBIENT_PEDESTRIAN_COUNT;
+export const AMBIENT_TRAFFIC_COUNT = 16;
+const VEHICLES = AMBIENT_TRAFFIC_COUNT;
 const DOGS = 4;
 const COWS = 2;
 const PIGEONS_GROUND = 20;
@@ -384,13 +397,20 @@ const PIGEONS_FLY = 8;
 const ACTIVE_RADIUS = 135;
 const GLB_VEHICLE_RADIUS = 88;
 const GLB_WALKER_RADIUS = 72;
-const MAX_GLB_VEHICLES = 28;
-const MAX_GLB_WALKERS = 16;
+const MAX_GLB_VEHICLES = AMBIENT_TRAFFIC_COUNT;
+const MAX_GLB_WALKERS = 20;
+
+function syncLifeRefEntries(entries: { x: number; z: number }[], count: number) {
+  for (let i = 0; i < count; i++) {
+    if (!entries[i]) entries[i] = { x: 1e9, z: 1e9 };
+  }
+  entries.length = count;
+}
 
 // Realistic Kathmandu traffic mix: motorcycles, scooters, hatchbacks, sedans,
 // EV SUVs, taxis, Safa tempos, microbuses, city/local/tourist buses, jeeps,
 // cycle rickshaws, and Nepali cargo trucks.
-const VEHICLE_TYPES = [0, 2, 3, 1, 4, 5, 0, 3, 6, 2, 1, 8, 9, 4, 3, 5, 2, 6, 1, 0, 7, 3, 4, 8, 2, 9, 1, 6];
+const VEHICLE_TYPES = [0, 2, 3, 1, 4, 0, 3, 1, 2, 1, 8, 6, 5, 4, 3, 0];
 const VEHICLE_COUNTS = VEHICLE_TYPES.reduce((counts, type) => {
   counts[type] += 1;
   return counts;
@@ -398,6 +418,7 @@ const VEHICLE_COUNTS = VEHICLE_TYPES.reduce((counts, type) => {
 
 export default function Life({
   roads,
+  signals,
   toLocal,
   groundY,
   widthOf,
@@ -407,6 +428,7 @@ export default function Life({
   lowPower = false,
 }: {
   roads: RoadLike[];
+  signals: Array<{ id: number; lon: number; lat: number }>;
   toLocal: (lon: number, lat: number) => [number, number];
   groundY: (x: number, z: number) => number;
   widthOf: (road: RoadLike) => number;
@@ -463,15 +485,9 @@ export default function Life({
         nodeLinks.set(key, links);
       }
     });
-    // Mark signal ONLY when an OSM highway=traffic_signals tag is actually present.
-    for (const road of roads) {
-      if (road.tags?.highway === 'traffic_signals' || road.tags?.traffic_signals) {
-        const p = road.geometry?.[0];
-        if (p) {
-          const [x, z] = toLocal(p.lon, p.lat);
-          nodeHasSignal.set(`${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`, true);
-        }
-      }
+    for (const signal of signals) {
+      const [x, z] = toLocal(signal.lon, signal.lat);
+      nodeHasSignal.set(`${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`, true);
     }
 
     const visibleIntersections: Junction[] = [];
@@ -496,12 +512,12 @@ export default function Life({
       }
     }
     return { motorPaths: motor, walkPaths: walk.length ? walk : motor, intersections: visibleIntersections };
-  }, [roads, toLocal, widthOf]);
+  }, [roads, signals, toLocal, widthOf]);
 
   const walkers = useMemo(() => Array.from({ length: WALKERS }, (_, i) => ({
     path: 0, pathId: '', initialized: false, s: 0, dir: i % 2 ? 1 : -1, yaw: Number.NaN, speed: 0.78 + hash01(i * 3.7) * 0.6,
     lateral: (hash01(i * 9.1) > 0.5 ? 1 : -1) * (1.2 + hash01(i * 5.3) * 0.7),
-    dodge: 0, phase: hash01(i * 7.3) * 6.28, h: 0.92 + hash01(i * 4.1) * 0.14,
+    dodge: 0, phase: hash01(i * 7.3) * 6.28, h: 0.98 + hash01(i * 4.1) * 0.06,
   })), []);
 
   const vehicles = useMemo(() => Array.from({ length: VEHICLES }, (_, i) => {
@@ -512,19 +528,21 @@ export default function Life({
       type,
       slot: VEHICLE_TYPES.slice(0, i).filter((t) => t === type).length,
       length: [2.1, 2.0, 4.1, 4.2, 3.0, 6.1, 8.2, 4.7, 3.2, 7.0][type] ?? 4.2,
+      x: Number.NaN,
+      z: Number.NaN,
     };
   }), []);
 
   const dogs = useMemo(() => Array.from({ length: DOGS }, (_, i) => ({
     x: plaza[0] + (hash01(i * 3.3) - 0.5) * 30, z: plaza[1] + (hash01(i * 8.9) - 0.5) * 30,
     tx: plaza[0], tz: plaza[1], yaw: hash01(i) * 6.28, pause: hash01(i * 5) * 3, phase: i * 1.7,
-    moving: false, spawned: false, retiring: false, respawns: 0, fade: 0,
+    moving: false, spawned: false, retiring: false, respawns: 0, retryAt: 0, fade: 0,
   })), [plaza]);
 
   const cows = useMemo(() => Array.from({ length: COWS }, (_, i) => ({
     x: plaza[0] + (hash01(i * 4.3) - 0.5) * 26, z: plaza[1] + (hash01(i * 9.4) - 0.5) * 26,
     tx: plaza[0], tz: plaza[1], yaw: hash01(i * 2.1) * 6.28, phase: i * 2.4, pause: hash01(i * 5.7) * 2,
-    moving: false, spawned: false, retiring: false, respawns: 0, fade: 0,
+    moving: false, spawned: false, retiring: false, respawns: 0, retryAt: 0, fade: 0,
   })), [plaza]);
 
   const pigeons = useMemo(() => Array.from({ length: PIGEONS_GROUND }, (_, i) => ({
@@ -536,7 +554,7 @@ export default function Life({
     hop: hash01(i * 11.3) > 0.8,
     shade: ['#8a8f98', '#6e747e', '#a8adb4', '#7d7468'][i % 4],
     fleeHeight: 0,
-    spawned: false, retiring: false, respawns: 0, fade: 0,
+    spawned: false, retiring: false, respawns: 0, retryAt: 0, fade: 0,
   })), [plaza]);
 
   const flyers = useMemo(() => Array.from({ length: PIGEONS_FLY }, (_, i) => ({
@@ -570,11 +588,12 @@ export default function Life({
 
   const initialPlayer = useGame.getState().playerPosition;
   const playerLocalRef = useRef<[number, number]>(toLocal(initialPlayer[0], initialPlayer[1]));
+  const birdFlockCenter = useRef<[number, number]>(plaza);
 
   useEffect(() => {
     if (!motorPaths.length) return;
     const [px, pz] = playerLocalRef.current;
-    const roadPaths = motorPaths.map((p, i) => {
+    const roadPaths = motorPaths.flatMap((p, i) => {
       let best = { distance: Infinity, s: p.total / 2 };
       for (let j = 1; j < p.pts.length; j++) {
         const [ax, az] = p.pts[j - 1], [bx, bz] = p.pts[j];
@@ -583,12 +602,44 @@ export default function Life({
         const qx = ax + dx * u, qz = az + dz * u, distance = Math.hypot(px - qx, pz - qz);
         if (distance < best.distance) best = { distance, s: p.cum[j - 1] + Math.sqrt(len2) * u };
       }
-      return { p, i, ...best };
-    }).filter(({ p, distance }) => p.total > 30 && distance < 115).sort((a, b) => a.distance - b.distance);
+      if (p.total <= 30) return [];
+      const slots = [];
+      for (const offset of [0, -12, 12, -24, 24, -36, 36, -48, 48]) {
+        const s = best.s + offset;
+        if (s < 6 || s > p.total - 6) continue;
+        const at = pointAt(p, s);
+        const distance = Math.hypot(at.x - px, at.z - pz);
+        if (distance >= 26 && distance < ACTIVE_RADIUS - 10) slots.push({ p, i, s, distance, x: at.x, z: at.z });
+      }
+      return slots;
+    }).sort((a, b) => a.distance - b.distance);
+    const pedestrianPaths = walkPaths.flatMap((p, i) => {
+      let best = { distance: Infinity, s: p.total / 2 };
+      for (let j = 1; j < p.pts.length; j++) {
+        const [ax, az] = p.pts[j - 1], [bx, bz] = p.pts[j];
+        const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+        const u = THREE.MathUtils.clamp(((px - ax) * dx + (pz - az) * dz) / (len2 || 1), 0, 1);
+        const qx = ax + dx * u, qz = az + dz * u, distance = Math.hypot(px - qx, pz - qz);
+        if (distance < best.distance) best = { distance, s: p.cum[j - 1] + Math.sqrt(len2) * u };
+      }
+      if (p.total <= 24) return [];
+      const slots = [];
+      for (const offset of [0, -12, 12, -24, 24, -36, 36, -48, 48]) {
+        const s = best.s + offset;
+        if (s < 2 || s > p.total - 2) continue;
+        const at = pointAt(p, s);
+        const distance = Math.hypot(at.x - px, at.z - pz);
+        if (distance >= 8 && distance < ACTIVE_RADIUS - 10) {
+          slots.push({ p, i, s, distance, score: distance + (p.motorable ? 42 : 0), x: at.x, z: at.z });
+        }
+      }
+      return slots;
+    }).sort((a, b) => a.score - b.score);
 
     const walkById = new Map(walkPaths.map((p, i) => [p.id, i]));
     const motorById = new Map(motorPaths.map((p, i) => [p.id, i]));
 
+    const reservedWalkerSpawns: Array<{ x: number; z: number }> = [];
     walkers.forEach((w, i) => {
       if (w.initialized) {
         // Keep the same path across road/chunk reloads instead of teleporting everyone.
@@ -600,19 +651,53 @@ export default function Life({
           const prev = lifeRef.current.walkers[i];
           const [wx, wz] = prev && prev.x < 1e8 ? [prev.x, prev.z] : [px, pz];
           const near = closestPointOnPaths(walkPaths, wx, wz);
+          if (near.distance > 38) {
+            w.initialized = false;
+            lifeRef.current.walkers[i].x = 1e9;
+            lifeRef.current.walkers[i].z = 1e9;
+            return;
+          }
           w.path = near.index;
           w.pathId = walkPaths[near.index].id;
           w.s = THREE.MathUtils.clamp(near.s, 2, Math.max(2, walkPaths[near.index].total - 2));
         }
         return;
       }
-      // Strongly prefer genuine footway/pedestrian paths when available near spawn.
-      const pick = walkPaths[Math.floor(hash01(i * 13.7) * walkPaths.length) % walkPaths.length];
-      w.path = walkPaths.indexOf(pick);
-      w.pathId = pick.id;
+      const desiredDistance = 16 + (i % 7) * 9;
+      const pick = pedestrianPaths
+        .map((candidate) => {
+          const at = pointAt(candidate.p, candidate.s);
+          const nx = -at.dz, nz = at.dx;
+          const lateral = candidate.p.motorable ? candidate.p.width / 2 + w.lateral : (w.lateral > 0 ? 0.5 : -0.5);
+          const x = at.x + nx * lateral, z = at.z + nz * lateral;
+          const tooCloseToReserved = reservedWalkerSpawns.some((other) => Math.hypot(x - other.x, z - other.z) < 2.8);
+          const tooCloseToExisting = lifeRef.current.walkers.some((other, j) =>
+            j !== i && other.x < 1e8 && Math.hypot(x - other.x, z - other.z) < 2.8,
+          );
+          const blocked = collides ? collides(x, z, 0.4) : false;
+          return {
+            candidate,
+            x,
+            z,
+            invalid: tooCloseToReserved || tooCloseToExisting || blocked,
+            score: Math.abs(candidate.distance - desiredDistance) + hash01(i * 23.7 + candidate.s) * 0.1,
+          };
+        })
+        .filter((slot) => !slot.invalid)
+        .sort((a, b) => a.score - b.score)[0];
+      if (!pick) {
+        w.initialized = false;
+        lifeRef.current.walkers[i].x = 1e9;
+        lifeRef.current.walkers[i].z = 1e9;
+        return;
+      }
+      w.path = pick.candidate.i;
+      w.pathId = pick.candidate.p.id;
       w.initialized = true;
-      w.s = pick.total * (0.15 + hash01(i * 3.3) * 0.7);
+      w.s = pick.candidate.s;
+      reservedWalkerSpawns.push({ x: pick.x, z: pick.z });
     });
+    const reservedRoadSpawns: Array<{ x: number; z: number; vehicleIndex: number }> = [];
     vehicles.forEach((v, i) => {
       if (v.initialized) {
         const same = motorById.get(v.pathId);
@@ -624,28 +709,69 @@ export default function Life({
           v.s = THREE.MathUtils.clamp(v.s, 4.2, Math.max(4.2, p.total - 4.2));
         } else {
           const prev = lifeRef.current.traffic[i];
-          const [vx, vz] = prev && prev.x < 1e8 ? [prev.x, prev.z] : [px, pz];
+          const [vx, vz] = Number.isFinite(v.x) && Number.isFinite(v.z)
+            ? [v.x, v.z]
+            : prev && prev.x < 1e8 ? [prev.x, prev.z] : [px, pz];
           const near = closestPointOnPaths(motorPaths, vx, vz);
+          if (near.distance > 45) {
+            v.initialized = false;
+          } else {
           const np = motorPaths[near.index];
           v.path = near.index;
           v.pathId = np.id;
           if (np.oneway !== 0) v.dir = np.oneway;
           v.s = THREE.MathUtils.clamp(near.s, 4.2, Math.max(4.2, np.total - 4.2));
+          v.x = vx;
+          v.z = vz;
+          }
         }
+        if (v.initialized) return;
+      }
+      if (!roadPaths.length) {
+        v.initialized = false;
+        lifeRef.current.traffic[i].x = 1e9;
+        lifeRef.current.traffic[i].z = 1e9;
         return;
       }
-      const src = roadPaths.length
-        ? roadPaths[(i * 3 + Math.floor(i / 6)) % roadPaths.length]
-        : { i: 0, s: motorPaths[0].total / 2 };
+      const desiredDistance = 36 + (i % 6) * 13;
+      const src = roadPaths
+        .map((candidate) => {
+          const tooCloseToSpawned = vehicles.some((other, j) => {
+            if (j === i) return false;
+            const existing = lifeRef.current.traffic[j];
+            if (!existing || existing.x > 1e8) return false;
+            const minSpacing = Math.max(10, (v.length + other.length) * 0.5 + 3);
+            return Math.hypot(candidate.x - existing.x, candidate.z - existing.z) < minSpacing;
+          });
+          const tooCloseToReserved = reservedRoadSpawns.some((reserved) => {
+            const other = vehicles[reserved.vehicleIndex];
+            const minSpacing = Math.max(10, (v.length + other.length) * 0.5 + 3);
+            return Math.hypot(candidate.x - reserved.x, candidate.z - reserved.z) < minSpacing;
+          });
+          return {
+            candidate,
+            tooClose: tooCloseToSpawned || tooCloseToReserved,
+            score: Math.abs(candidate.distance - desiredDistance) + hash01(i * 19.7 + candidate.s) * 0.1,
+          };
+        })
+        .filter(({ tooClose }) => !tooClose)
+        .sort((a, b) => a.score - b.score)[0]?.candidate;
+      if (!src) {
+        v.initialized = false;
+        lifeRef.current.traffic[i].x = 1e9;
+        lifeRef.current.traffic[i].z = 1e9;
+        return;
+      }
       v.path = src.i;
-      v.pathId = motorPaths[v.path].id;
+      v.pathId = src.p.id;
       v.initialized = true;
-      const p = motorPaths[v.path];
+      const p = src.p;
       v.dir = p.oneway !== 0 ? p.oneway : (i % 2 ? 1 : -1);
-      // Space vehicles cleanly along each road so none spawn stacked inside each other.
-      const baseSpacing = Math.max(12, Math.min(26, p.total / 4));
-      const slotOffset = ((i % 4) - 1.5) * baseSpacing;
-      v.s = THREE.MathUtils.clamp(src.s + slotOffset * v.dir, 6, Math.max(7, p.total - 6));
+      v.s = src.s;
+      const spawn = pointAt(p, v.s);
+      v.x = spawn.x;
+      v.z = spawn.z;
+      reservedRoadSpawns.push({ x: spawn.x, z: spawn.z, vehicleIndex: i });
       v.speed = p.speedLimit * 0.4;
     });
   }, [motorPaths, walkPaths, walkers, vehicles, lifeRef]);
@@ -741,12 +867,20 @@ export default function Life({
   }, [walkers, dogs, cows, pigeons]);
 
   useFrame((state, delta) => {
+    syncLifeRefEntries(lifeRef.current.walkers, WALKERS);
+    syncLifeRefEntries(lifeRef.current.traffic, VEHICLES);
+    syncLifeRefEntries(lifeRef.current.dogs, DOGS);
+    syncLifeRefEntries(lifeRef.current.cows, COWS);
+    syncLifeRefEntries(lifeRef.current.birds, PIGEONS_GROUND);
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     if (!motorPaths.length) return;
     const currentPlayer = useGame.getState().playerPosition;
     const playerLocal = toLocal(currentPlayer[0], currentPlayer[1]);
     playerLocalRef.current = playerLocal;
+    if (Math.hypot(playerLocal[0] - birdFlockCenter.current[0], playerLocal[1] - birdFlockCenter.current[1]) > 105) {
+      birdFlockCenter.current = playerLocal;
+    }
     const D = dummy;
     const hornRecent = performance.now() - gameEvents.hornPulseAt < 2500;
     const hideInstance = (mesh: THREE.InstancedMesh | null, index: number) => {
@@ -804,6 +938,22 @@ export default function Life({
     slots.forEach((wi, s) => { if (wi !== null) walkerSlotFor.set(wi, s); });
 
     walkers.forEach((w, i) => {
+      if (!w.initialized || !walkPaths.length) {
+        lifeRef.current.walkers[i].x = 1e9;
+        lifeRef.current.walkers[i].z = 1e9;
+        const slot = walkerSlotFor.get(i);
+        if (slot !== undefined) {
+          walkerGlbPoses[slot].current.active = false;
+          walkerGlbPoses[slot].current.fade = 0;
+        }
+        hideInstance(bodyRef.current, i);
+        hideInstance(headRef.current, i);
+        for (let side = 0; side < 2; side++) {
+          hideInstance(legRef.current, i * 2 + side);
+          hideInstance(armRef.current, i * 2 + side);
+        }
+        return;
+      }
       const path = walkPaths[w.path % walkPaths.length];
       w.s += w.speed * w.dir * dt;
       if (w.s > path.total - 2) { w.s = path.total - 2; w.dir = -1; }
@@ -888,8 +1038,8 @@ export default function Life({
         setInstanceFade(armRef.current, i * 2 + side, instFade);
       }
       const bob = Math.abs(Math.sin(t * 5.2 * w.speed + w.phase)) * 0.05;
-      if (bodyRef.current) { D.position.set(wx, gy + 1.08 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
-      if (headRef.current) { D.position.set(wx, gy + 1.68 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
+      if (bodyRef.current) { D.position.set(wx, gy + 1.05 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); bodyRef.current.setMatrixAt(i, D.matrix); }
+      if (headRef.current) { D.position.set(wx, gy + 1.58 * w.h + bob, wz); D.rotation.set(0, yaw, 0); D.scale.setScalar(w.h); D.updateMatrix(); headRef.current.setMatrixAt(i, D.matrix); }
       if (legRef.current) {
         const swing = Math.sin(t * 5.2 * w.speed + w.phase) * 0.55;
         for (let side = 0; side < 2; side++) {
@@ -900,7 +1050,7 @@ export default function Life({
         }
         if (armRef.current) for (let side = 0; side < 2; side++) {
           const sgn = side === 0 ? -1 : 1;
-          D.position.set(wx + Math.cos(yaw) * 0.22 * sgn, gy + 1.4 * w.h + bob, wz - Math.sin(yaw) * 0.22 * sgn);
+          D.position.set(wx + Math.cos(yaw) * 0.22 * sgn, gy + 1.24 * w.h + bob, wz - Math.sin(yaw) * 0.22 * sgn);
           D.rotation.set(0, yaw, -swing * sgn * 0.52); D.scale.setScalar(w.h); D.updateMatrix();
           armRef.current.setMatrixAt(i * 2 + side, D.matrix);
         }
@@ -913,12 +1063,23 @@ export default function Life({
 
     // 2) Traffic on motorable OSM roads (each vehicle keeps its own type-matched GLB slot).
     vehicles.forEach((v, i) => {
+      if (!v.initialized) {
+        lifeRef.current.traffic[i].x = 1e9;
+        lifeRef.current.traffic[i].z = 1e9;
+        vehicleGlbPoses[i].current.active = false;
+        vehicleGlbPoses[i].current.fade = 0;
+        vehicleGlbPoses[i].current.blend = 0;
+        hideInstance(vehicleRefs.current[v.type], v.slot);
+        return;
+      }
       let path = motorPaths[v.path % motorPaths.length];
       let at = pointAt(path, v.s);
       const laneSide = v.dir > 0 ? -1 : 1; // Nepal drives on the left.
       const lane = Math.min(path.width * 0.23, 1.55);
       let x = at.x - at.dz * lane * laneSide;
       let z = at.z + at.dx * lane * laneSide;
+      v.x = x;
+      v.z = z;
       const fx = at.dx * v.dir, fz = at.dz * v.dir;
 
       let leaderGap = Infinity;
@@ -1027,6 +1188,8 @@ export default function Life({
       at = pointAt(path, v.s);
       x = at.x - at.dz * lane * (v.dir > 0 ? -1 : 1);
       z = at.z + at.dx * lane * (v.dir > 0 ? -1 : 1);
+      v.x = x;
+      v.z = z;
       const toPlayer = Math.hypot(x - playerLocal[0], z - playerLocal[1]);
       const distFade = distanceFade(toPlayer, ACTIVE_RADIUS - 14, 14);
       const pose = vehicleGlbPoses[i].current;
@@ -1074,6 +1237,7 @@ export default function Life({
     dogs.forEach((d, i) => {
       const distFromPlayer = Math.hypot(d.x - playerLocal[0], d.z - playerLocal[1]);
       if (!d.spawned) {
+        if (t < d.retryAt) { hideDog(i); return; }
         const avoid = [
           ...dogs.filter((_, j) => j !== i && oVisible(dogs[j])).map((o) => ({ x: o.x, z: o.z, minD: 5.5 })),
           ...cows.filter(oVisible).map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
@@ -1084,8 +1248,9 @@ export default function Life({
           d.x = spot.x; d.z = spot.z;
           d.tx = spot.x; d.tz = spot.z;
           d.pause = 0.8 + hash01(i * 5.1) * 2.2;
-          d.moving = false; d.retiring = false; d.spawned = true; d.fade = 0.001;
+          d.moving = false; d.retiring = false; d.spawned = true; d.retryAt = 0; d.fade = 0.001;
         } else {
+          d.retryAt = t + 2;
           hideDog(i);
           return;
         }
@@ -1209,6 +1374,7 @@ export default function Life({
     cows.forEach((c, i) => {
       const distFromPlayer = Math.hypot(c.x - playerLocal[0], c.z - playerLocal[1]);
       if (!c.spawned) {
+        if (t < c.retryAt) { hideCow(i); return; }
         const avoid = [
           ...cows.filter((_, j) => j !== i && oVisible(cows[j])).map((o) => ({ x: o.x, z: o.z, minD: 8.0 })),
           ...dogs.filter(oVisible).map((o) => ({ x: o.x, z: o.z, minD: 5.0 })),
@@ -1219,8 +1385,9 @@ export default function Life({
           c.x = spot.x; c.z = spot.z;
           c.tx = spot.x; c.tz = spot.z;
           c.pause = 1.2 + hash01(i * 7.3) * 2.5;
-          c.moving = false; c.retiring = false; c.spawned = true; c.fade = 0.001;
+          c.moving = false; c.retiring = false; c.spawned = true; c.retryAt = 0; c.fade = 0.001;
         } else {
+          c.retryAt = t + 2;
           hideCow(i);
           return;
         }
@@ -1371,11 +1538,16 @@ export default function Life({
     pigeons.forEach((p, i) => {
       const distFromPlayer = Math.hypot(p.x - playerLocal[0], p.z - playerLocal[1]);
       if (!p.spawned) {
-        const spot = findSafeAnimalSpot(playerLocal[0], playerLocal[1], motorPaths, groundY, collides, 8, 30, 0.55, i * 17.9 + p.respawns * 5.9);
+        if (t < p.retryAt) { hidePigeon(i); return; }
+        const avoid = pigeons.filter((_, j) => j !== i && oVisible(pigeons[j]))
+          .map((o) => ({ x: o.x, z: o.z, minD: 1.8 }));
+        const [flockX, flockZ] = birdFlockCenter.current;
+        const spot = findSafeAnimalSpot(flockX, flockZ, motorPaths, groundY, collides, 4, 22, 0.35, i * 17.9 + p.respawns * 5.9, avoid);
         p.respawns++;
         if (spot.ok) {
-          p.x = spot.x; p.z = spot.z; p.fleeHeight = 0; p.spawned = true; p.retiring = false; p.fade = 0.001;
+          p.x = spot.x; p.z = spot.z; p.fleeHeight = 0; p.spawned = true; p.retiring = false; p.retryAt = 0; p.fade = 0.001;
         } else {
+          p.retryAt = t + 2;
           hidePigeon(i);
           return;
         }
@@ -1429,20 +1601,20 @@ export default function Life({
       setInstanceFade(pigHeadRef.current, i, alpha);
       setInstanceFade(pigBeakRef.current, i, alpha);
       for (let side = 0; side < 2; side++) setInstanceFade(pigWingRef.current, i * 2 + side, alpha);
-      if (pigRef.current) { D.position.set(p.x, py, p.z); D.rotation.set(peck, yaw, 0); D.scale.set(1, 0.72, 1.35); D.updateMatrix(); pigRef.current.setMatrixAt(i, D.matrix); }
-      if (pigHeadRef.current) { D.position.set(p.x + fx * 0.19, py + 0.1 - peck * 0.1, p.z + fz * 0.19); D.rotation.set(peck, yaw, 0); D.scale.set(0.9, 0.82, 0.9); D.updateMatrix(); pigHeadRef.current.setMatrixAt(i, D.matrix); }
+      if (pigRef.current) { D.position.set(p.x, py, p.z); D.rotation.set(peck, yaw, 0); D.scale.set(0.65, 0.55, 1.05); D.updateMatrix(); pigRef.current.setMatrixAt(i, D.matrix); }
+      if (pigHeadRef.current) { D.position.set(p.x + fx * 0.14, py + 0.08 - peck * 0.08, p.z + fz * 0.14); D.rotation.set(peck, yaw, 0); D.scale.set(0.6, 0.64, 0.65); D.updateMatrix(); pigHeadRef.current.setMatrixAt(i, D.matrix); }
       if (pigWingRef.current) for (let side = 0; side < 2; side++) {
         const sgn = side ? 1 : -1;
         const flap = airFactor > 0.05 ? Math.sin(t * 16 + p.phase) * 0.62 * airFactor : 0;
         // Correctly rotate wing side offset along both X and Z axes!
-        D.position.set(p.x + rx * 0.11 * sgn - fx * 0.02, py + 0.035, p.z + rz * 0.11 * sgn - fz * 0.02);
+        D.position.set(p.x + rx * 0.11 * sgn - fx * 0.02, py + 0.025, p.z + rz * 0.11 * sgn - fz * 0.02);
         D.rotation.set(0, yaw, sgn * flap);
         const wingScale = airFactor > 0.1 ? 1.15 : 0.65;
-        D.scale.set(wingScale, 0.22, 1.05);
+        D.scale.set(wingScale, 0.16, 0.85);
         D.updateMatrix();
         pigWingRef.current.setMatrixAt(i * 2 + side, D.matrix);
       }
-      if (pigBeakRef.current) { D.position.set(p.x + fx * 0.31, py + 0.075 - peck * 0.09, p.z + fz * 0.31); D.rotation.set(Math.PI / 2, yaw, 0); D.scale.setScalar(0.4); D.updateMatrix(); pigBeakRef.current.setMatrixAt(i, D.matrix); }
+      if (pigBeakRef.current) { D.position.set(p.x + fx * 0.22, py + 0.065 - peck * 0.08, p.z + fz * 0.22); D.rotation.set(Math.PI / 2, yaw, 0); D.scale.setScalar(0.3); D.updateMatrix(); pigBeakRef.current.setMatrixAt(i, D.matrix); }
     });
     if (pigRef.current) pigRef.current.instanceMatrix.needsUpdate = true;
     if (pigHeadRef.current) pigHeadRef.current.instanceMatrix.needsUpdate = true;
@@ -1452,15 +1624,16 @@ export default function Life({
     // 6) Circling sky birds (compact dark bird body + flapping wings, replaces giant cones)
     flyers.forEach((f, i) => {
       const a = f.phase + t * f.speed;
-      const x = playerLocal[0] + Math.cos(a) * f.r, z = playerLocal[1] + Math.sin(a) * f.r;
-      const by = groundY(playerLocal[0], playerLocal[1]) + f.h + Math.sin(t * 0.9 + i) * 0.8;
+      const [flockX, flockZ] = birdFlockCenter.current;
+      const x = flockX + Math.cos(a) * f.r, z = flockZ + Math.sin(a) * f.r;
+      const by = groundY(x, z) + f.h + Math.sin(t * 0.9 + i) * 0.8;
       const dirSign = f.speed > 0 ? 1 : -1;
       const yaw = Math.atan2(-Math.sin(a) * dirSign, Math.cos(a) * dirSign);
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
       if (flyRef.current) {
         D.position.set(x, by, z);
         D.rotation.set(0, yaw, 0.12 * dirSign);
-        D.scale.set(0.11, 0.09, 0.34);
+        D.scale.set(0.08, 0.06, 0.17);
         D.updateMatrix();
         flyRef.current.setMatrixAt(i, D.matrix);
       }
@@ -1468,9 +1641,9 @@ export default function Life({
         const flap = Math.sin(t * 8.5 + f.phase * 2) * 0.48;
         for (let side = 0; side < 2; side++) {
           const sgn = side ? 1 : -1;
-          D.position.set(x + rx * 0.22 * sgn, by + 0.03, z + rz * 0.22 * sgn);
+          D.position.set(x + rx * 0.15 * sgn, by + 0.02, z + rz * 0.15 * sgn);
           D.rotation.set(0, yaw, sgn * flap);
-          D.scale.set(0.42, 0.03, 0.16);
+          D.scale.set(0.31, 0.02, 0.1);
           D.updateMatrix();
           flyWingRef.current.setMatrixAt(i * 2 + side, D.matrix);
         }
@@ -1506,6 +1679,7 @@ export default function Life({
           name={PEDESTRIAN_GLB_VARIANTS[i % PEDESTRIAN_GLB_VARIANTS.length]}
           poseRef={walkerGlbPoses[i]}
           loadedRef={walkerGlbLoaded[i]}
+          targetHeight={1.75}
         />
       ))}
       {!lowPower && cows.map((_, i) => (
@@ -1514,6 +1688,7 @@ export default function Life({
           name={i % 2 === 0 ? 'cow_white' : 'cow_brown'}
           poseRef={cowGlbPoses[i]}
           loadedRef={cowGlbLoaded[i]}
+          targetHeight={1.22}
         />
       ))}
       {!lowPower && dogs.map((_, i) => (
@@ -1522,10 +1697,11 @@ export default function Life({
           name="street_dog"
           poseRef={dogGlbPoses[i]}
           loadedRef={dogGlbLoaded[i]}
+          targetHeight={0.72}
         />
       ))}
-      {im(bodyRef, WALKERS, <><capsuleGeometry args={[0.21, 0.72, 3, 8]} /><meshStandardMaterial roughness={0.92} /></>, true)}
-      {im(headRef, WALKERS, <><sphereGeometry args={[0.165, 10, 8]} /><meshStandardMaterial roughness={0.85} /></>)}
+      {im(bodyRef, WALKERS, <><capsuleGeometry args={[0.18, 0.56, 3, 8]} /><meshStandardMaterial roughness={0.92} /></>, true)}
+      {im(headRef, WALKERS, <><sphereGeometry args={[0.13, 10, 8]} /><meshStandardMaterial roughness={0.85} /></>)}
       <instancedMesh ref={legRef} args={[undefined, undefined, WALKERS * 2]} geometry={legGeo} count={WALKERS * 2} frustumCulled={false}>
         <meshStandardMaterial color="#3a3430" roughness={0.95} />
       </instancedMesh>

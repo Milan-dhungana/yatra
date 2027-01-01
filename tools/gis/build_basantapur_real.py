@@ -50,10 +50,61 @@ def parse_levels(v):
 def chunk_key(x, z):
     return (int(math.floor(x / CHUNK)), int(math.floor(z / CHUNK)))
 
+def chunk_keys_for_points(points, closed=False):
+    """Return chunk cells touched by a feature, including long segments between vertices."""
+    if not points:
+        return set()
+    if closed:
+        min_x = min(point[0] for point in points)
+        max_x = max(point[0] for point in points)
+        min_z = min(point[1] for point in points)
+        max_z = max(point[1] for point in points)
+        return {
+            (cx, cz)
+            for cx in chunk_range(min_x, max_x)
+            for cz in chunk_range(min_z, max_z)
+        }
+
+    cells = set()
+    for start, end in zip(points, points[1:]):
+        x, z = start
+        dx, dz = end[0] - x, end[1] - z
+        cx, cz = chunk_key(x, z)
+        end_cx, end_cz = chunk_key(*end)
+        cells.add((cx, cz))
+        step_x = (dx > 0) - (dx < 0)
+        step_z = (dz > 0) - (dz < 0)
+        t_delta_x = CHUNK / abs(dx) if dx else math.inf
+        t_delta_z = CHUNK / abs(dz) if dz else math.inf
+        next_x = (cx + (1 if step_x > 0 else 0)) * CHUNK
+        next_z = (cz + (1 if step_z > 0 else 0)) * CHUNK
+        t_max_x = (next_x - x) / dx if dx else math.inf
+        t_max_z = (next_z - z) / dz if dz else math.inf
+        while (cx, cz) != (end_cx, end_cz):
+            if math.isclose(t_max_x, t_max_z, abs_tol=1e-12):
+                cells.add((cx + step_x, cz))
+                cells.add((cx, cz + step_z))
+                cx += step_x
+                cz += step_z
+                t_max_x += t_delta_x
+                t_max_z += t_delta_z
+            elif t_max_x < t_max_z:
+                cx += step_x
+                t_max_x += t_delta_x
+            else:
+                cz += step_z
+                t_max_z += t_delta_z
+            cells.add((cx, cz))
+    return cells or {chunk_key(*points[0])}
+
+def chunk_range(minimum, maximum):
+    return range(math.floor(minimum / CHUNK), math.floor(maximum / CHUNK) + 1)
+
 def extract_osm(pbf):
     import osmium
     m = 0.004
     nodes = {}
+    signals = {}
     relations = {}
     rel_member_ways = set()
     class NodeH(osmium.SimpleHandler):
@@ -61,6 +112,9 @@ def extract_osm(pbf):
             if (BBOX['min_lon']-m <= n.location.lon <= BBOX['max_lon']+m and
                     BBOX['min_lat']-m <= n.location.lat <= BBOX['max_lat']+m):
                 nodes[n.id] = (n.location.lon, n.location.lat)
+                tags = {t.k: t.v for t in n.tags}
+                if tags.get('highway') == 'traffic_signals' or tags.get('traffic_signals'):
+                    signals[n.id] = { 'id': n.id, 'lon': n.location.lon, 'lat': n.location.lat, 'tags': tags }
     class RelH(osmium.SimpleHandler):
         def relation(self, r):
             tags = {t.k: t.v for t in r.tags}
@@ -83,7 +137,7 @@ def extract_osm(pbf):
         h.apply_file(pbf, locations=False)
         if isinstance(h, WayH): ways = h.ways
     print(f'nodes={len(nodes)} ways={len(ways)} relations={len(relations)}', file=sys.stderr)
-    return nodes, ways, relations
+    return nodes, ways, relations, signals
 
 def relation_outer_rings(relations, ways, nodes):
     """Assemble closed OSM building-relation outer rings from member ways."""
@@ -126,7 +180,7 @@ def main():
     ap.add_argument('--skip-postgis', action='store_true')
     args = ap.parse_args()
 
-    nodes, ways, relations = extract_osm(args.pbf)
+    nodes, ways, relations, signals = extract_osm(args.pbf)
     relation_buildings = relation_outer_rings(relations, ways, nodes)
     relation_way_ids = {ref for _tags, members in relations.values() for ref, role in members if role != 'inner'}
     ways = [way for way in ways if way[0] not in relation_way_ids] + relation_buildings
@@ -273,27 +327,33 @@ def main():
         except Exception as e:
             pg_msg = f'PostGIS unavailable: {e}'
 
-    # ---- chunk export (500 m local cells, keyed by centroid)
-    chunks = defaultdict(lambda: dict(buildings=[], roads=[], water=[], landmarks=[]))
+    # ---- chunk export (500 m local cells; features are included where geometry intersects)
+    chunks = defaultdict(lambda: dict(buildings=[], roads=[], water=[], landmarks=[], signals=[]))
     for b in buildings:
-        cx, cz = chunk_key(*local(b['clon'], b['clat']))
-        chunks[(cx, cz)]['buildings'].append({k: b[k] for k in ('id','pts','h','hs','be','bt','name','tags') if k in b})
+        record = {k: b[k] for k in ('id','pts','h','hs','be','bt','name','tags') if k in b}
+        for key in chunk_keys_for_points(b['pts'], closed=True):
+            chunks[key]['buildings'].append(record)
     for r in roads:
-        cx, cz = chunk_key(*local(r['clon'], r['clat']))
-        chunks[(cx, cz)]['roads'].append({k: r[k] for k in ('id','pts','cls','w','ws','bridge','name') if k in r})
+        record = {k: r[k] for k in ('id','pts','cls','w','ws','bridge','name') if k in r}
+        for key in chunk_keys_for_points(r['pts']):
+            chunks[key]['roads'].append(record)
     for w in waters:
-        cx, cz = chunk_key(*local(w['clon'], w['clat']))
-        chunks[(cx, cz)]['water'].append({k: w[k] for k in ('id','pts','closed','kind','name') if k in w})
+        record = {k: w[k] for k in ('id','pts','closed','kind','name') if k in w}
+        for key in chunk_keys_for_points(w['pts'], closed=w['closed']):
+            chunks[key]['water'].append(record)
     for lm in landmarks:
-        cx, cz = chunk_key(*local(lm['lon'], lm['lat']))
-        chunks[(cx, cz)]['landmarks'].append(lm)
+        key = chunk_key(*local(lm['lon'], lm['lat']))
+        chunks[key]['landmarks'].append(lm)
+    for signal in signals.values():
+        key = chunk_key(*local(signal['lon'], signal['lat']))
+        chunks[key]['signals'].append(signal)
 
     os.makedirs(f"{args.out}/chunks", exist_ok=True)
     for name in os.listdir(f"{args.out}/chunks"):
         if name.endswith('.json'):
             os.remove(f"{args.out}/chunks/{name}")
     for (cx, cz), data in sorted(chunks.items()):
-        if not (data['buildings'] or data['roads']): continue
+        if not any(data.values()): continue
         with open(f"{args.out}/chunks/{cx}_{cz}.json", 'w') as f:
             json.dump(dict(chunk=[cx, cz], **data), f, separators=(',', ':'))
 
@@ -307,7 +367,8 @@ def main():
         sources=dict(osm='OpenStreetMap via Geofabrik nepal-latest.osm.pbf (ODbL)',
                      dem='Copernicus DEM GLO-30 DSM, tile N27E085 (smoothed median5+gaussian1.5 to approximate ground)'),
         postgis=pg_msg, postgis_ok=pg_ok,
-        counts=dict(buildings=len(buildings), roads=len(roads), water=len(waters), landmarks=len(landmarks), chunks=len(chunks)),
+        counts=dict(buildings=len(buildings), roads=len(roads), water=len(waters), landmarks=len(landmarks),
+                    traffic_signals=len(signals), chunks=len(chunks)),
         height_sources=dict(hs_counts),
         height_note='osm_height/osm_width are surveyed tags; osm_levels_x3.0, median_* and class_default are estimates (see per-feature source flags).',
         attribution='© OpenStreetMap contributors (ODbL) · Copernicus DEM GLO-30',

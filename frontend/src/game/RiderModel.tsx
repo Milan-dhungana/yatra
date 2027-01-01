@@ -24,6 +24,8 @@ export default function RiderModel() {
   const helmetColor = isHer ? '#f7efe3' : '#f2f3f5';
   const stripeColor = isHer ? '#c84b31' : '#21469c';
   const pantsColor = isHer ? '#2e3e58' : '#38547a';
+  const leatherColor = '#252629';
+  const trimColor = isHer ? '#e5b253' : '#c7b98c';
 
   const upperBody = useRef<THREE.Group>(null);
   const helmet = useRef<THREE.Group>(null);
@@ -46,7 +48,7 @@ export default function RiderModel() {
     }
   });
 
-  return <group>
+  return <group position={[0, 0.1, 0]} scale={0.84}>
     <group ref={upperBody}>
       {/* Riding jacket */}
       <mesh position={torso} rotation={[0.25, 0, 0]} castShadow>
@@ -57,11 +59,26 @@ export default function RiderModel() {
         <boxGeometry args={[isHer ? 0.5 : 0.55, 0.22, 0.48]} />
         <meshStandardMaterial color={hemColor} roughness={0.76} />
       </mesh>
-      {/* Woven scarf accent for visual identity */}
-      <mesh position={[0, 1.88, 0.08]} rotation={[0.35, 0, 0]} castShadow>
-        <torusGeometry args={[0.17, 0.045, 8, 18]} />
-        <meshStandardMaterial color={isHer ? '#e8b04c' : '#9c452d'} roughness={0.85} />
+      <mesh position={[0, 1.84, 0.08]} rotation={[0.35, 0, 0]} castShadow>
+        <cylinderGeometry args={[0.14, 0.17, 0.16, 12]} />
+        <meshStandardMaterial color={isHer ? '#e8b04c' : '#9c452d'} roughness={0.8} />
       </mesh>
+      <mesh position={[0, 1.58, 0.238]} rotation={[0.25, 0, 0]}>
+        <boxGeometry args={[0.025, 0.42, 0.012]} />
+        <meshStandardMaterial color={trimColor} roughness={0.76} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[side * 0.245, 1.78, 0.025]} rotation={[0.1, 0, side * -0.12]} castShadow>
+            <sphereGeometry args={[0.115, 12, 10]} />
+            <meshStandardMaterial color={hemColor} roughness={0.72} />
+          </mesh>
+          <mesh position={[side * 0.255, 1.7, 0.128]} rotation={[0.2, 0, side * -0.1]}>
+            <boxGeometry args={[0.018, 0.24, 0.012]} />
+            <meshStandardMaterial color={trimColor} roughness={0.8} />
+          </mesh>
+        </group>
+      ))}
       {isHer && (
         <mesh position={[0, 1.72, -0.28]} rotation={[0.45, 0, 0]} castShadow>
           <capsuleGeometry args={[0.07, 0.26, 4, 8]} />
@@ -73,14 +90,27 @@ export default function RiderModel() {
       {limb([0.24, 1.83, 0.02], [0.34, 1.46, 0.31], jacketColor)}
       {limb([0.34, 1.46, 0.31], [0.4, 1.08, 0.61], sleeveLowerColor)}
       {/* Riding gloves */}
-      <mesh position={[-0.4, 1.08, 0.61]}><sphereGeometry args={[0.085, 8, 6]} /><meshStandardMaterial color="#1f1f22" roughness={0.7} /></mesh>
-      <mesh position={[0.4, 1.08, 0.61]}><sphereGeometry args={[0.085, 8, 6]} /><meshStandardMaterial color="#1f1f22" roughness={0.7} /></mesh>
+      <mesh position={[-0.4, 1.08, 0.61]}><sphereGeometry args={[0.09, 12, 10]} /><meshStandardMaterial color={leatherColor} roughness={0.68} /></mesh>
+      <mesh position={[0.4, 1.08, 0.61]}><sphereGeometry args={[0.09, 12, 10]} /><meshStandardMaterial color={leatherColor} roughness={0.68} /></mesh>
       {/* Dual-sport helmet with accent stripe & dark reflective visor */}
       <group ref={helmet} position={[0, 2.12, 0.15]}>
-        <mesh castShadow><sphereGeometry args={[0.3, 20, 16]} /><meshStandardMaterial color={helmetColor} roughness={0.18} metalness={0.12} /></mesh>
-        <mesh position={[0, 0.02, -0.02]}><torusGeometry args={[0.27, 0.045, 8, 20, Math.PI]} /><meshStandardMaterial color={stripeColor} roughness={0.32} metalness={0.15} /></mesh>
-        <mesh position={[0, -0.1, -0.16]} rotation={[0.18, 0, 0]}><boxGeometry args={[0.3, 0.11, 0.06]} /><meshStandardMaterial color={stripeColor} roughness={0.35} /></mesh>
-        <mesh position={[0, -0.04, 0.24]}><boxGeometry args={[0.34, 0.11, 0.05]} /><meshStandardMaterial color="#141a1e" metalness={0.92} roughness={0.06} /></mesh>
+        <mesh castShadow><sphereGeometry args={[0.3, 28, 20]} /><meshStandardMaterial color={helmetColor} roughness={0.22} metalness={0.08} /></mesh>
+        <mesh position={[0, 0.275, -0.015]}>
+          <boxGeometry args={[0.075, 0.018, 0.34]} />
+          <meshStandardMaterial color={stripeColor} roughness={0.36} />
+        </mesh>
+        <mesh position={[0, -0.14, 0.16]} castShadow>
+          <boxGeometry args={[0.27, 0.11, 0.14]} />
+          <meshStandardMaterial color={helmetColor} roughness={0.27} />
+        </mesh>
+        <mesh position={[0, -0.045, 0.248]} scale={[1, 0.65, 0.24]}>
+          <sphereGeometry args={[0.25, 24, 14]} />
+          <meshStandardMaterial color="#18252d" metalness={0.45} roughness={0.2} />
+        </mesh>
+        <mesh position={[0, 0.25, 0.015]}>
+          <boxGeometry args={[0.11, 0.025, 0.25]} />
+          <meshStandardMaterial color="#d7dce0" roughness={0.4} metalness={0.18} />
+        </mesh>
       </group>
     </group>
     {/* Jeans & leather riding boots */}
@@ -92,7 +122,7 @@ export default function RiderModel() {
       <capsuleGeometry args={[0.16, 0.66, 4, 8]} />
       <meshStandardMaterial color={pantsColor} roughness={0.88} />
     </mesh>
-    <mesh position={[-0.24, 0.42, 0.12]} castShadow><boxGeometry args={[0.15, 0.12, 0.26]} /><meshStandardMaterial color="#3b281c" roughness={0.78} /></mesh>
-    <mesh position={[0.24, 0.42, 0.12]} castShadow><boxGeometry args={[0.15, 0.12, 0.26]} /><meshStandardMaterial color="#3b281c" roughness={0.78} /></mesh>
+    <mesh position={[-0.24, 0.42, 0.12]} castShadow><boxGeometry args={[0.17, 0.15, 0.28]} /><meshStandardMaterial color="#3b281c" roughness={0.78} /></mesh>
+    <mesh position={[0.24, 0.42, 0.12]} castShadow><boxGeometry args={[0.17, 0.15, 0.28]} /><meshStandardMaterial color="#3b281c" roughness={0.78} /></mesh>
   </group>;
 }

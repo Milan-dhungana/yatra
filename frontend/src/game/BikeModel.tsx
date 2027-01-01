@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
-import { Box3, CanvasTexture, MathUtils, SRGBColorSpace, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import { Box3, CanvasTexture, Group, MathUtils, Mesh, SRGBColorSpace, type MeshStandardMaterial } from 'three';
 import { input, useGame } from './state';
 import RiderModel from './RiderModel';
 import { BIKE_VARIANT_GLB, useYatraSpawn, type BikeVariant } from './yatraAssets';
@@ -42,25 +42,44 @@ function ClassicBike({ includeRider, yOffset }: { includeRider: boolean; yOffset
   const root = useRef<Group>(null);
   const rearLamp = useRef<Mesh>(null);
   const wheelAngle = useRef(0);
-  const { scene } = useGLTF('/assets/models/road-motorcycle.glb');
+  const { scene } = useGLTF('/assets/models/kathmandu-main-motorcycle.glb');
   const bike = useMemo(() => {
     const cloned = scene.clone(true);
-    const front = cloned.getObjectByName('wheel-front');
-    const rear = cloned.getObjectByName('wheel-rear');
-    if (front) front.rotation.order = 'YXZ';
-    if (rear) rear.rotation.order = 'YXZ';
+    cloned.rotation.y = -Math.PI / 2;
+    cloned.traverse((object) => {
+      if (object instanceof Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
     return cloned;
   }, [scene]);
   const contactOffset = useMemo(() => {
+    bike.updateMatrixWorld(true);
     const bounds = new Box3().setFromObject(bike);
     return Number.isFinite(bounds.min.y) ? 0.02 - bounds.min.y : 0;
   }, [bike]);
 
   const parts = useMemo(() => ({
-    front: bike.getObjectByName('wheel-front'),
-    rear: bike.getObjectByName('wheel-rear'),
-    handlebars: bike.getObjectByName('handlebars'),
+    front: bike.getObjectByName('Wheel_Front'),
+    rear: bike.getObjectByName('Wheel_Rear'),
+    steering: bike.getObjectByName('Steering'),
   }), [bike]);
+  const wheelSpin = useMemo(() => {
+    const makePivot = (wheel: typeof parts.front) => {
+      if (!(wheel instanceof Group)) return null;
+      const pivot = new Group();
+      for (const child of [...wheel.children]) pivot.add(child);
+      wheel.add(pivot);
+      return pivot;
+    };
+    return {
+      front: makePivot(parts.front),
+      rear: makePivot(parts.rear),
+      frontRestY: parts.front?.position.y ?? 0,
+      rearRestY: parts.rear?.position.y ?? 0,
+    };
+  }, [parts]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -70,17 +89,20 @@ function ClassicBike({ includeRider, yOffset }: { includeRider: boolean; yOffset
     wheelAngle.current = (wheelAngle.current + (speedMs / 0.31) * dt) % (Math.PI * 2);
 
     const steer = input.turn * 0.32;
+    if (wheelSpin.front) {
+      wheelSpin.front.rotation.z = wheelAngle.current;
+    }
     if (parts.front) {
-      parts.front.rotation.y = steer;
-      parts.front.rotation.x = wheelAngle.current;
-      parts.front.position.y = Math.max(0.30, MathUtils.damp(parts.front.position.y, 0.31 + state.suspensionDisplacement * 0.45, 12, dt));
+      parts.front.position.y = MathUtils.damp(parts.front.position.y, wheelSpin.frontRestY + state.suspensionDisplacement * 0.45, 12, dt);
+    }
+    if (wheelSpin.rear) {
+      wheelSpin.rear.rotation.z = wheelAngle.current;
     }
     if (parts.rear) {
-      parts.rear.rotation.x = wheelAngle.current;
-      parts.rear.position.y = Math.max(0.30, MathUtils.damp(parts.rear.position.y, 0.31 + state.suspensionDisplacement * 0.25, 12, dt));
+      parts.rear.position.y = MathUtils.damp(parts.rear.position.y, wheelSpin.rearRestY + state.suspensionDisplacement * 0.25, 12, dt);
     }
-    if (parts.handlebars) {
-      parts.handlebars.rotation.y = steer * 0.85;
+    if (parts.steering) {
+      parts.steering.rotation.y = steer * 0.85;
     }
 
     if (rearLamp.current) {
@@ -103,22 +125,22 @@ function ClassicBike({ includeRider, yOffset }: { includeRider: boolean; yOffset
       <primitive object={bike} />
       {includeRider && <RiderModel />}
       {carrying && (
-        <group position={[0, 0.99, -0.88]}>
+        <group position={[0, 0.99, -0.82]}>
           <mesh castShadow><boxGeometry args={[0.46, 0.36, 0.38]} /><meshStandardMaterial color="#d8542e" roughness={0.6} /></mesh>
           <mesh position={[0, 0.21, 0]}><boxGeometry args={[0.5, 0.06, 0.42]} /><meshStandardMaterial color="#f2e8dc" roughness={0.6} /></mesh>
           <mesh position={[0, 0.04, 0.2]}><boxGeometry args={[0.3, 0.12, 0.02]} /><meshStandardMaterial color="#ffffff" roughness={0.5} /></mesh>
         </group>
       )}
-      <mesh ref={rearLamp} position={[0, 0.795, -1.04]}>
+      <mesh ref={rearLamp} position={[0, 0.78, -0.88]}>
         <boxGeometry args={[0.16, 0.08, 0.05]} />
         <meshStandardMaterial color="#e03128" emissive="#f20c08" emissiveIntensity={0.25} />
       </mesh>
-      <NepaliPlate position={[0, 0.62, -1.06]} />
+      <NepaliPlate position={[0, 0.62, -0.92]} />
     </group>
   );
 }
 
-function YatraBike({ glbName, yOffset }: { glbName: string; yOffset: number }) {
+function YatraBike({ glbName, includeRider, yOffset }: { glbName: string; includeRider: boolean; yOffset: number }) {
   const root = useRef<Group>(null);
   const rearLamp = useRef<Mesh>(null);
   const instance = useYatraSpawn(glbName, { castShadow: true });
@@ -159,6 +181,7 @@ function YatraBike({ glbName, yOffset }: { glbName: string; yOffset: number }) {
   return (
     <group ref={root} position={[0, yOffset + contactOffset, 0]}>
       <primitive object={instance.object} />
+      {includeRider && <RiderModel />}
       {carrying && (
         <group position={[0, 0.99, -0.82]}>
           <mesh castShadow><boxGeometry args={[0.46, 0.36, 0.38]} /><meshStandardMaterial color="#d8542e" roughness={0.6} /></mesh>
@@ -186,7 +209,7 @@ export default function BikeModel({
   const chosen = variant ?? storeVariant;
   const glbName = BIKE_VARIANT_GLB[chosen];
   if (!glbName) return <ClassicBike includeRider={includeRider} yOffset={yOffset} />;
-  return <YatraBike glbName={glbName} yOffset={yOffset} />;
+  return <YatraBike glbName={glbName} includeRider={includeRider} yOffset={yOffset} />;
 }
 
-useGLTF.preload('/assets/models/road-motorcycle.glb');
+useGLTF.preload('/assets/models/kathmandu-main-motorcycle.glb');

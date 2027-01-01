@@ -2,18 +2,18 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html, OrbitControls, Sky, Stars } from '@react-three/drei';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Sky as SkyDome } from 'three/addons/objects/Sky.js';
 import { PostFX } from './postfx';
 import { gameEvents, input, useGame, type PhotoFilter, type TimeOfDay } from './state';
 import { LOCATIONS, getLocation, type Coordinates } from './locations';
 import BikeModel from './BikeModel';
 import { integrateSpeed, updateMotorcyclePhysics, getEngineRpm, type MotorcycleState } from './vehiclePhysics';
 import StreetKit from './streetKit';
-import Life, { type LifeRef } from './life';
+import Life, { AMBIENT_PEDESTRIAN_COUNT, AMBIENT_TRAFFIC_COUNT, type LifeRef } from './life';
 import Temples, { DharaharaTower, DurbarPagoda } from './temples';
-import { engineSoundUpdate, engineSoundChime, engineSoundAmbientUpdate, engineSoundHorn, engineSoundRain, engineSoundSetListener } from './engineSound';
+import { engineSoundUpdate, engineSoundChime, engineSoundAmbientUpdate, engineSoundHorn, engineSoundRain, engineSoundSetListener, engineSoundDialogue, engineSoundShopBell } from './engineSound';
 import { RainSystem, WEATHER_CONFIG } from './WeatherEffects';
-import { useYatraSpawn } from './yatraAssets';
+import { fitModelToHeight, useYatraSpawn } from './yatraAssets';
 import { createKathmanduPbrSet, type PbrTextureSet } from './kathmanduTextures';
 
 type OSMPoint = { lon: number; lat: number };
@@ -43,6 +43,7 @@ type ChunkPayload = {
   roads?: Array<{ id: number; pts: [number, number][]; cls: string; w: number; ws: string; bridge?: boolean; name?: string }>;
   water?: ChunkWater[];
   landmarks?: ChunkLandmark[];
+  signals?: Array<{ id: number; lon: number; lat: number }>;
 };
 // Bounds match the real OSM/DEM crop exported in tools/gis/build_basantapur_real.py.
 // They describe source coverage, not a claimed administrative valley boundary.
@@ -221,6 +222,14 @@ function collidesWithBuildings(x: number, z: number, buildings: OSMWay[], radius
     // during the loop treats a temporary odd crossing as a final inside result,
     // which creates large phantom collision regions on concave footprints.
     if (inside) return true;
+  }
+  return false;
+}
+
+function collidesWithBike(x: number, z: number, heading: number, buildings: OSMWay[]) {
+  const forwardX = Math.sin(heading), forwardZ = -Math.cos(heading);
+  for (const offset of [-0.72, 0, 0.72]) {
+    if (collidesWithBuildings(x + forwardX * offset, z + forwardZ * offset, buildings, 0.48)) return true;
   }
   return false;
 }
@@ -421,10 +430,10 @@ function classifyArchetype(id: number, tags: Record<string, string>): BuildingAr
   if (tags.shop || /commercial|retail|market/.test(b)) return h < 6 ? 'newari_shop' : 'modern_solar';
   if (/office|bank|apartments|school|university|hospital/.test(b)) return h % 2 === 0 ? 'modern_solar' : 'modern_cream';
   if (tags.tourism === 'hotel' || tags.hotel) return h < 5 ? 'newari_house' : 'modern_pastel';
-  if (h < 3) return 'newari_house';
-  if (h < 5) return 'newari_shop';
-  if (h < 7) return 'modern_cream';
-  if (h < 10) return 'modern_pastel';
+  if (h < 5) return 'newari_house';
+  if (h < 7) return 'newari_shop';
+  if (h < 9) return 'modern_cream';
+  if (h < 11) return 'modern_pastel';
   return 'modern_solar';
 }
 
@@ -452,9 +461,6 @@ function shapeFor(points: OSMPoint[]) {
   return shape;
 }
 
-// Legacy procedural helpers replaced by createKathmanduPbrSet in kathmanduTextures.ts.
-void 0;
-
 function makeShopSignTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 512; canvas.height = 128;
@@ -473,7 +479,7 @@ function makeShopSignTexture() {
   return texture;
 }
 
-function Building({ way, brickPbr, plasterPbr, roofPbr, textureVersion }: { way: OSMWay; brickPbr: PbrTextureSet; plasterPbr: PbrTextureSet; roofPbr: PbrTextureSet; textureVersion: number }) {
+function Building({ way, terrain, brickPbr, plasterPbr, roofPbr, textureVersion }: { way: OSMWay; terrain: TerrainData | null; brickPbr: PbrTextureSet; plasterPbr: PbrTextureSet; roofPbr: PbrTextureSet; textureVersion: number }) {
   const points = useMemo(() => way.geometry ?? [], [way]);
   const tags = way.tags ?? {};
   const height = buildingHeight(tags, way.id);
@@ -510,9 +516,21 @@ function Building({ way, brickPbr, plasterPbr, roofPbr, textureVersion }: { way:
     const shape = shapeFor(points);
     const built = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 });
     built.rotateX(-Math.PI / 2);
+    if (terrain) {
+      const positions = built.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        if (positions.getY(i) > 0.0001) continue;
+        const x = positions.getX(i), z = positions.getZ(i);
+        const fx = (x - terrain.minX) / terrain.step;
+        const fz = (z - terrain.minZ) / terrain.step;
+        if (fx < 0 || fz < 0 || fx > terrain.cols - 1 || fz > terrain.rows - 1) continue;
+        positions.setY(i, groundHeight(x, z) - baseY);
+      }
+      positions.needsUpdate = true;
+    }
     built.computeVertexNormals();
     return built;
-  }, [points, height]);
+  }, [points, height, baseY, terrain]);
   const locals = useMemo(() => points.map((p) => { const [x, z] = localPoint(p); return [x, z] as [number, number]; }), [points]);
   const metrics = useMemo(() => {
     if (locals.length < 4) return null;
@@ -676,9 +694,10 @@ function PagodaRoof({ x, z, y, id, size = 6, roofPbr }: { x: number; z: number; 
 
 function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; dusk: boolean; shutterPbr: PbrTextureSet }) {
   const shopSignTexture = useMemo(makeShopSignTexture, []);
-  const { windows, windowLit, frames, bands, doors, bays, shutters, awningsF, signs, struts, balconies, railings, plinths } = useMemo(() => {
+  const { windows, windowLit, windowNewari, frames, bands, doors, bays, shutters, awningsF, signs, struts, balconies, railings, plinths } = useMemo(() => {
     const items: THREE.Matrix4[] = [];
     const itemLit: number[] = [];
+    const itemNewari: number[] = [];
     const timber: THREE.Matrix4[] = [];
     const bandItems: THREE.Matrix4[] = [];
     const doorItems: THREE.Matrix4[] = [];
@@ -814,6 +833,7 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
             items.push(dummy.matrix.clone());
             const hashLit = Math.abs(Math.sin(way.id * 3.1 + floor * 7.7 + column * 11.3));
             itemLit.push(hashLit > 0.48 ? 1 : 0);
+            itemNewari.push(isNewariArch ? 1 : 0);
             const baseX = dummy.position.x, baseWinY = dummy.position.y, baseZ = dummy.position.z, frameYaw = dummy.rotation.y;
             const frame = (offsetX: number, offsetY: number, width: number, frameHeight: number) => {
               dummy.position.set(baseX + Math.cos(frameYaw) * offsetX, baseWinY + offsetY, baseZ - Math.sin(frameYaw) * offsetX);
@@ -846,7 +866,7 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
         }
       }
     }
-    return { windows: items, windowLit: itemLit, frames: timber, bands: bandItems, doors: doorItems, bays: bayItems, shutters: shutterItems, awningsF: awningItems, signs: signItems, struts: strutItems, balconies: balconyItems, railings: railingItems, plinths: plinthItems };
+    return { windows: items, windowLit: itemLit, windowNewari: itemNewari, frames: timber, bands: bandItems, doors: doorItems, bays: bayItems, shutters: shutterItems, awningsF: awningItems, signs: signItems, struts: strutItems, balconies: balconyItems, railings: railingItems, plinths: plinthItems };
   }, [buildings]);
 
   const mesh = useRef<THREE.InstancedMesh>(null);
@@ -867,12 +887,13 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
     windows.forEach((matrix, index) => {
       mesh.current?.setMatrixAt(index, matrix);
       const lit = dusk && windowLit[index] === 1;
-      mesh.current?.setColorAt(index, new THREE.Color(lit ? '#ffc970' : dusk ? '#243044' : '#4a6075'));
+      const color = lit ? '#ffc970' : windowNewari[index] ? '#38271c' : dusk ? '#30353a' : '#58636a';
+      mesh.current?.setColorAt(index, new THREE.Color(color));
     });
     mesh.current.instanceMatrix.needsUpdate = true;
     if (mesh.current.instanceColor) mesh.current.instanceColor.needsUpdate = true;
     mesh.current.count = windows.length;
-  }, [windows, windowLit, dusk]);
+  }, [windows, windowLit, windowNewari, dusk]);
   useEffect(() => {
     if (!frameMesh.current) return;
     frames.forEach((matrix, index) => frameMesh.current?.setMatrixAt(index, matrix));
@@ -1020,53 +1041,93 @@ function facadeOf(way: OSMWay) {
     minU = Math.min(minU, u); maxU = Math.max(maxU, u);
     minV = Math.min(minV, v); maxV = Math.max(maxV, v);
   }
+  const uMid = (minU + maxU) / 2, vMid = (minV + maxV) / 2;
   return {
     x: best.x + nx * 0.035, z: best.z + nz * 0.035, yaw: Math.atan2(nx, nz),
+    nx, nz,
+    cx: best.x + tx * uMid + nx * vMid, cz: best.z + tz * uMid + nz * vMid,
     width: maxU - minU, depth: maxV - minV,
     faceWidth: Math.min(best.length * 0.82, 7.2),
     baseY: Number.parseFloat(way.tags?._be ?? '0') || 0,
   };
 }
 
-function HeroHouseFront({ way }: { way: OSMWay | null }) {
-  const facade = useMemo(() => (way ? facadeOf(way) : null), [way]);
-  if (!way || !facade) return null;
-  const height = buildingHeight(way.tags ?? {}, way.id);
-  const winScale = Math.min(0.78, Math.max(0.48, facade.faceWidth / 7.0));
-  const winX = Math.min(facade.faceWidth * 0.28, 1.9);
-  const winY = Math.min(3.15, Math.max(1.9, height - 2.8));
-  const doorScale = Math.min(0.82, Math.max(0.52, (height - 0.3) / 3.8));
-  return (
-    <group position={[facade.x, facade.baseY, facade.z]} rotation={[0, facade.yaw, 0]}>
-      <YatraProp name="dhwakha_carved_doorway" y={0} z={0.06} scale={doorScale} />
-      <YatraProp name="sanjhya_bay_window" x={-winX} y={winY} z={0.03} scale={winScale} />
-      <YatraProp name="carved_lattice_window" x={winX} y={winY} z={0.03} scale={winScale} />
-      <mesh position={[0, 4.45, 0.18]}><boxGeometry args={[facade.faceWidth, 0.18, 0.34]} /><meshStandardMaterial color="#986d48" roughness={0.9} /></mesh>
-    </group>
-  );
-}
-
-// Upgrades the nearest real OSM residential footprint with a detailed Newari
-// GLB house aligned to its mapped footprint. Collision remains OSM-based.
+// Upgrades selected OSM residential footprints with detailed Kathmandu GLBs.
+// Selection is ID-based so approach distance never changes a house's model.
 function HeroNewariBuilding({ way }: { way: OSMWay }) {
   const info = useMemo(() => {
     const f = facadeOf(way);
     if (!f) return null;
     const height = buildingHeight(way.tags ?? {}, way.id);
-    const name = height > 6.5 ? 'bahal_house_3storey' : 'townhouse_2storey';
-    const base = name === 'bahal_house_3storey' ? [6.54, 6.01, 4.968] : [4.14, 4.56, 4.34];
-    const sx = THREE.MathUtils.clamp(f.width / base[0], 0.6, 2.2);
-    const sy = THREE.MathUtils.clamp(height / base[1], 0.65, 2.6);
-    const sz = THREE.MathUtils.clamp(f.depth / base[2], 0.6, 2.2);
+    const name = height > 6.5 ? 'bahal_house_3storey' : height > 5.2 ? 'courtyard_house_with_wing' : (Math.abs(way.id) % 2 ? 'townhouse_2storey' : 'potter_house_brick');
+    const sizes: Record<string, [number, number, number, number]> = {
+      bahal_house_3storey: [6.54, 6.01, 4.968, 0.114],
+      courtyard_house_with_wing: [7.84, 4.99, 4.94, 0],
+      townhouse_2storey: [4.14, 4.56, 4.34, 0.1],
+      potter_house_brick: [5.14, 4.56, 4.89, 0],
+    };
+    const [baseW, baseH, baseD, baseZ] = sizes[name];
+    const sx = THREE.MathUtils.clamp(f.width / baseW, 0.7, 1.45);
+    const sz = THREE.MathUtils.clamp(f.depth / baseD, 0.7, 1.45);
+    // Keep the height proportionate to the footprint so the house never looks
+    // like a stretched tower or a flattened slab.
+    const rawSy = THREE.MathUtils.clamp(height / baseH, 0.8, 1.55);
+    const sy = THREE.MathUtils.clamp(rawSy, Math.min(sx, sz) * 0.85, Math.max(sx, sz) * 1.2);
+    return { name, f, scale: [sx, sy, sz] as [number, number, number], zOff: baseZ * sz };
+  }, [way]);
+  if (!info) return null;
+  // Center the model on the OSM footprint (not on the street facade edge),
+  // compensating for the small +Z offset in the GLB bounds.
+  return (
+    <YatraProp
+      name={info.name}
+      x={info.f.cx - info.f.nx * info.zOff}
+      y={info.f.baseY}
+      z={info.f.cz - info.f.nz * info.zOff}
+      yaw={info.f.yaw}
+      scale={info.scale}
+    />
+  );
+}
+
+function HeroKathmanduBuilding({ way }: { way: OSMWay }) {
+  const info = useMemo(() => {
+    const f = facadeOf(way);
+    if (!f) return null;
+    const height = buildingHeight(way.tags ?? {}, way.id);
+    const pool = height >= 10
+      ? ['concrete_frame_house_4storey', 'curved_balcony_building', 'pillar_building_under_construction']
+      : height >= 7
+        ? ['brick_apartment_outer_stairs', 'colorful_mixed_use_building', 'commercial_midrise_shopfront', 'rooftop_water_tanks_laundry']
+        : ['contemporary_commercial_2storey', 'cantilevered_balcony', 'exterior_staircase_entry', 'glass_door_shop_unit'];
+    const id = Math.abs(way.id);
+    const name = pool[id % pool.length];
+    const bases: Record<string, [number, number, number]> = {
+      concrete_frame_house_4storey: [4.7, 6.75, 4.2],
+      curved_balcony_building: [5.6, 6.81, 3],
+      pillar_building_under_construction: [4.8, 4.8, 3.2],
+      brick_apartment_outer_stairs: [4.378, 4.826, 4.2],
+      colorful_mixed_use_building: [5.2, 5.35, 4.2],
+      commercial_midrise_shopfront: [4.7, 5.35, 3.71],
+      rooftop_water_tanks_laundry: [5, 3.9, 3.4],
+      contemporary_commercial_2storey: [4.2, 3.95, 3.21],
+      cantilevered_balcony: [4.8, 3.16, 2.8],
+      exterior_staircase_entry: [4.45, 3.6, 2.15],
+      glass_door_shop_unit: [3.9, 2.95, 2.7],
+    };
+    const base = bases[name];
+    const sx = THREE.MathUtils.clamp(f.width / base[0], 0.7, 1.45);
+    const sz = THREE.MathUtils.clamp(f.depth / base[2], 0.7, 1.45);
+    const sy = THREE.MathUtils.clamp(height / base[1], 0.8, 1.5);
     return { name, f, scale: [sx, sy, sz] as [number, number, number] };
   }, [way]);
   if (!info) return null;
   return (
     <YatraProp
       name={info.name}
-      x={info.f.x - Math.sin(info.f.yaw) * 0.035}
+      x={info.f.cx}
       y={info.f.baseY}
-      z={info.f.z - Math.cos(info.f.yaw) * 0.035}
+      z={info.f.cz}
       yaw={info.f.yaw}
       scale={info.scale}
     />
@@ -1078,6 +1139,37 @@ function heroHouseEligible(way: OSMWay | null): boolean {
   const f = facadeOf(way);
   if (!f) return false;
   return f.width >= 4 && f.width <= 18 && f.depth >= 3 && f.depth <= 14;
+}
+
+function KathmanduBuildingAsset({ way }: { way: OSMWay }) {
+  const archetype = classifyArchetype(way.id, way.tags ?? {});
+  return archetype === 'newari_house' || archetype === 'newari_shop'
+    ? <HeroNewariBuilding way={way} />
+    : <HeroKathmanduBuilding way={way} />;
+}
+
+function footprintAwayFromRoads(way: OSMWay, roads: OSMWay[]): boolean {
+  const points = way.geometry ?? [];
+  if (points.length < 4) return false;
+  const [cx, cz] = points.reduce<[number, number]>((sum, point) => {
+    const [x, z] = localPoint(point);
+    return [sum[0] + x / points.length, sum[1] + z / points.length];
+  }, [0, 0]);
+  for (const road of roads) {
+    if (/footway|path|cycleway|pedestrian|steps|bridleway/.test(road.tags?.highway ?? '')) continue;
+    const roadPoints = road.geometry ?? [];
+    const clearance = roadWidth(road) / 2 + 0.65;
+    for (let i = 1; i < roadPoints.length; i++) {
+      const [ax, az] = localPoint(roadPoints[i - 1]);
+      const [bx, bz] = localPoint(roadPoints[i]);
+      const dx = bx - ax, dz = bz - az;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.01) continue;
+      const t = THREE.MathUtils.clamp(((cx - ax) * dx + (cz - az) * dz) / lenSq, 0, 1);
+      if (Math.hypot(cx - (ax + t * dx), cz - (az + t * dz)) < clearance) return false;
+    }
+  }
+  return true;
 }
 
 const ROAD_CLASS_WIDTHS: Array<[RegExp, number]> = [
@@ -1102,6 +1194,61 @@ function roadWidth(way: OSMWay) {
   for (const [re, w] of ROAD_CLASS_WIDTHS) if (re.test(hw)) return w;
   return 4.2;
 }
+
+function pointInFootprint(x: number, z: number, points: readonly (readonly [number, number])[]) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, az] = points[i];
+    const [bx, bz] = points[j];
+    if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+  }
+  return inside;
+}
+
+function pointSegmentDistanceSq(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+  const dx = bx - ax, dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  const t = lenSq > 0 ? THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / lenSq, 0, 1) : 0;
+  const px = x - (ax + t * dx), pz = z - (az + t * dz);
+  return px * px + pz * pz;
+}
+
+function buildingOverlapsMotorRoad(way: OSMWay, roads: OSMWay[]) {
+  const points = way.geometry ?? [];
+  if (points.length < 4) return false;
+  const footprint = points.map(localPoint);
+  const minX = Math.min(...footprint.map(([x]) => x)), maxX = Math.max(...footprint.map(([x]) => x));
+  const minZ = Math.min(...footprint.map(([, z]) => z)), maxZ = Math.max(...footprint.map(([, z]) => z));
+  for (const road of roads) {
+    const highway = road.tags?.highway ?? '';
+    if (/footway|path|cycleway|pedestrian|steps|bridleway/.test(highway)) continue;
+    const roadPoints = road.geometry ?? [];
+    const clearance = Math.max(0, roadWidth(road) / 2 - 0.4);
+    const clearanceSq = clearance * clearance;
+    const sampleStep = Math.max(1, clearance * 0.6);
+    for (let i = 1; i < roadPoints.length; i++) {
+      const [ax, az] = localPoint(roadPoints[i - 1]);
+      const [bx, bz] = localPoint(roadPoints[i]);
+      if (Math.max(ax, bx) + clearance < minX || Math.min(ax, bx) - clearance > maxX
+        || Math.max(az, bz) + clearance < minZ || Math.min(az, bz) - clearance > maxZ) continue;
+      const length = Math.hypot(bx - ax, bz - az);
+      if (length < 0.01) continue;
+      const steps = Math.max(1, Math.ceil(length / sampleStep));
+      for (let step = 0; step <= steps; step++) {
+        const t = step / steps;
+        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        if (pointInFootprint(x, z, footprint)) return true;
+        for (let edge = 0; edge < footprint.length; edge++) {
+          const [ex, ez] = footprint[edge];
+          const [nx, nz] = footprint[(edge + 1) % footprint.length];
+          if (pointSegmentDistanceSq(x, z, ex, ez, nx, nz) < clearanceSq) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 const isMainRoad = (way: OSMWay) => /motorway|trunk|primary|secondary|tertiary/.test(way.tags?.highway ?? '');
 
 // Road asphalt and cobblestone paving now use createKathmanduPbrSet in kathmanduTextures.ts.
@@ -1135,6 +1282,21 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
       return [dx / l, dz / l] as const;
     });
+    const miters = dirs.map(([dx, dz], i) => {
+      if (i === 0 || i === rs.length - 1) return [-dz, dx, 1] as const;
+      const prev = rs[i - 1], current = rs[i], next = rs[i + 1];
+      const prevLength = Math.hypot(current[0] - prev[0], current[1] - prev[1]) || 1;
+      const nextLength = Math.hypot(next[0] - current[0], next[1] - current[1]) || 1;
+      const prevNormal: [number, number] = [-(current[1] - prev[1]) / prevLength, (current[0] - prev[0]) / prevLength];
+      const nextNormal: [number, number] = [-(next[1] - current[1]) / nextLength, (next[0] - current[0]) / nextLength];
+      let mx = prevNormal[0] + nextNormal[0], mz = prevNormal[1] + nextNormal[1];
+      const miterLength = Math.hypot(mx, mz);
+      if (miterLength < 0.001) return [nextNormal[0], nextNormal[1], 1] as const;
+      mx /= miterLength;
+      mz /= miterLength;
+      const scale = THREE.MathUtils.clamp(1 / Math.max(0.5, mx * nextNormal[0] + mz * nextNormal[1]), 1, 2);
+      return [mx, mz, scale] as const;
+    });
     const dists = [0];
     for (let i = 1; i < rs.length; i++) dists.push(dists[i - 1] + Math.hypot(rs[i][0] - rs[i - 1][0], rs[i][1] - rs[i - 1][1]));
     const half = width / 2;
@@ -1142,10 +1304,9 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
     const makeStrip = (offsets: number[], yAt: (x: number, z: number, off: number) => number, uvScale = 7) => {
       const pos: number[] = [], uv: number[] = [], idx: number[] = [];
       rs.forEach(([x, z], i) => {
-        const [dx, dz] = dirs[i];
-        const nx = -dz, nz = dx;
+        const [nx, nz, miterScale] = miters[i];
         for (const off of offsets) {
-          const px = x + nx * off, pz = z + nz * off;
+          const px = x + nx * off * miterScale, pz = z + nz * off * miterScale;
           pos.push(px, yAt(px, pz, off), pz);
           uv.push(offsets.length === 2 ? (off === offsets[0] ? 0 : 1) : (off + half) / width, dists[i] / uvScale);
         }
@@ -1186,6 +1347,24 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       kerbGeo.setIndex(idx);
       kerbGeo.computeVertexNormals();
     }
+    let sidewalkGeo: THREE.BufferGeometry | null = null;
+    if (!pedestrian && !bridge) {
+      const sidewalkWidth = main ? 1.8 : 1.2;
+      sidewalkGeo = makeStrip([
+        -half - sidewalkWidth - 0.32,
+        -half - 0.32,
+        half + 0.32,
+        half + sidewalkWidth + 0.32,
+      ], (x, z) => groundHeight(x, z) + lift + 0.026);
+      const cols = 4, idx: number[] = [];
+      for (let i = 1; i < rs.length; i++) {
+        const base = (i - 1) * cols;
+        idx.push(base, base + 1, base + cols, base + 1, base + cols + 1, base + cols);
+        idx.push(base + 2, base + 3, base + cols + 2, base + 3, base + cols + 3, base + cols + 2);
+      }
+      sidewalkGeo.setIndex(idx);
+      sidewalkGeo.computeVertexNormals();
+    }
 
     // Keep paint restrained: only arterial roads get a dashed centre line.
     // Old-town and residential streets have no lane paint or edge stripes.
@@ -1213,11 +1392,11 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       markGeo.setIndex(idx);
       markGeo.computeVertexNormals();
     }
-    return { roadGeo: junctionGeo, kerbGeo, markGeo };
+    return { roadGeo: junctionGeo, kerbGeo, sidewalkGeo, markGeo };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, width, lift, main]);
 
-  useEffect(() => () => { built?.roadGeo.dispose(); built?.kerbGeo?.dispose(); built?.markGeo?.dispose(); }, [built]);
+  useEffect(() => () => { built?.roadGeo.dispose(); built?.kerbGeo?.dispose(); built?.sidewalkGeo?.dispose(); built?.markGeo?.dispose(); }, [built]);
   if (!built) return null;
   const set = pedestrian ? cobblePbr : asphaltPbr;
   return (
@@ -1240,6 +1419,19 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       {built.kerbGeo && <mesh geometry={built.kerbGeo} receiveShadow>
         <meshStandardMaterial color={pedestrian ? '#aaa493' : '#8f8a7e'} roughness={1} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
       </mesh>}
+      {built.sidewalkGeo && <mesh geometry={built.sidewalkGeo} receiveShadow>
+        <meshStandardMaterial
+          map={cobblePbr.map}
+          normalMap={cobblePbr.normalMap}
+          normalScale={new THREE.Vector2(0.55, 0.55)}
+          roughnessMap={cobblePbr.roughnessMap}
+          roughness={0.96}
+          side={THREE.DoubleSide}
+          polygonOffset
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
+        />
+      </mesh>}
       {built.markGeo && (
         <mesh geometry={built.markGeo}>
           <meshBasicMaterial color="#d8c690" transparent opacity={0.75} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
@@ -1247,6 +1439,99 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       )}
     </group>
   );
+}
+
+function RoadJunctions({ roads, terrain, roughness, asphaltPbr }: { roads: OSMWay[]; terrain: TerrainData | null; roughness: number; asphaltPbr: PbrTextureSet }) {
+  const geometries = useMemo(() => {
+    const nodes = new Map<string, { x: number; z: number; arms: Array<{ dx: number; dz: number; halfWidth: number }> }>();
+    for (const road of roads) {
+      const tags = road.tags ?? {};
+      if (/footway|path|cycleway|pedestrian|steps|bridleway/.test(tags.highway ?? '') || (tags.bridge && tags.bridge !== 'no')) continue;
+      const points = (road.geometry ?? []).map(localPoint);
+      if (points.length < 2) continue;
+      for (let i = 0; i < points.length; i++) {
+        const [x, z] = points[i];
+        const key = `${Math.round(x * 2)},${Math.round(z * 2)}`;
+        let node = nodes.get(key);
+        if (!node) {
+          node = { x, z, arms: [] };
+          nodes.set(key, node);
+        }
+        const neighbors = [points[i - 1], points[i + 1]].filter((point): point is [number, number] => Boolean(point));
+        for (const [nx, nz] of neighbors) {
+          const dx = nx - x, dz = nz - z;
+          const length = Math.hypot(dx, dz);
+          if (length > 0.01) node.arms.push({ dx: dx / length, dz: dz / length, halfWidth: roadWidth(road) / 2 });
+        }
+      }
+    }
+
+    const cross = (origin: [number, number], a: [number, number], b: [number, number]) =>
+      (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0]);
+    const result: THREE.BufferGeometry[] = [];
+    for (const node of nodes.values()) {
+      if (node.arms.length < 3) continue;
+      const corners: [number, number][] = [];
+      for (const { dx, dz, halfWidth } of node.arms) {
+        corners.push([node.x - dz * halfWidth, node.z + dx * halfWidth]);
+        corners.push([node.x + dz * halfWidth, node.z - dx * halfWidth]);
+      }
+      corners.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const unique = corners.filter((point, index) => index === 0
+        || Math.hypot(point[0] - corners[index - 1][0], point[1] - corners[index - 1][1]) > 0.05);
+      if (unique.length < 3) continue;
+      const lower: [number, number][] = [];
+      for (const point of unique) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) lower.pop();
+        lower.push(point);
+      }
+      const upper: [number, number][] = [];
+      for (let i = unique.length - 1; i >= 0; i--) {
+        const point = unique[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0) upper.pop();
+        upper.push(point);
+      }
+      const hull = [...lower.slice(0, -1), ...upper.slice(0, -1)];
+      if (hull.length < 3) continue;
+      const center: [number, number] = [
+        hull.reduce((sum, [x]) => sum + x / hull.length, 0),
+        hull.reduce((sum, [, z]) => sum + z / hull.length, 0),
+      ];
+      const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+      const addVertex = (x: number, z: number) => {
+        positions.push(x, groundHeight(x, z) + 0.078, z);
+        uvs.push(x / 7, z / 7);
+      };
+      addVertex(center[0], center[1]);
+      hull.forEach(([x, z]) => addVertex(x, z));
+      for (let i = 0; i < hull.length; i++) indices.push(0, i + 1, (i + 1) % hull.length + 1);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      result.push(geometry);
+    }
+    return result;
+  }, [roads, terrain]);
+  useEffect(() => () => geometries.forEach((geometry) => geometry.dispose()), [geometries]);
+
+  return <group>{geometries.map((geometry, index) => (
+    <mesh key={index} geometry={geometry} receiveShadow>
+      <meshStandardMaterial
+        map={asphaltPbr.map}
+        normalMap={asphaltPbr.normalMap}
+        normalScale={new THREE.Vector2(0.48, 0.48)}
+        roughnessMap={asphaltPbr.roughnessMap}
+        roughness={roughness}
+        metalness={0.03}
+        side={THREE.DoubleSide}
+        polygonOffset
+        polygonOffsetFactor={-3}
+        polygonOffsetUnits={-3}
+      />
+    </mesh>
+  ))}</group>;
 }
 
 function StreetTrees({ roads, nearbyBuildings }: { roads: OSMWay[]; nearbyBuildings: OSMWay[] }) {
@@ -1351,7 +1636,8 @@ type MountainProfiles = { foothills: number[]; himalaya: number[] };
 
 function ridgeGeometry(elevations: number[], scale: number, baseline: number) {
   const shape = new THREE.Shape();
-  const xAt = (i: number) => (85 + i / Math.max(1, elevations.length - 1) - ORIGIN[0]) * METRES_PER_DEGREE * COS_LAT * 0.012;
+  const width = 3200;
+  const xAt = (i: number) => (i / Math.max(1, elevations.length - 1) - 0.5) * width;
   elevations.forEach((elevation, i) => {
     const y = Math.max(0, (elevation - baseline) * scale);
     if (i === 0) shape.moveTo(xAt(i), y);
@@ -1360,7 +1646,24 @@ function ridgeGeometry(elevations: number[], scale: number, baseline: number) {
   shape.lineTo(xAt(elevations.length - 1), 0);
   shape.lineTo(xAt(0), 0);
   shape.closePath();
-  return new THREE.ShapeGeometry(shape);
+  const geometry = new THREE.ShapeGeometry(shape);
+  const positions = geometry.attributes.position;
+  const colors = new Float32Array(positions.count * 4);
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i), y = positions.getY(i);
+    const edgeFade = Math.min(
+      THREE.MathUtils.smoothstep(x + width / 2, 0, width * 0.12),
+      THREE.MathUtils.smoothstep(width / 2 - x, 0, width * 0.12),
+    );
+    const heightFade = THREE.MathUtils.smoothstep(y, 0, 32);
+    const offset = i * 4;
+    colors[offset] = 1;
+    colors[offset + 1] = 1;
+    colors[offset + 2] = 1;
+    colors[offset + 3] = edgeFade * heightFade;
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  return geometry;
 }
 
 function snowLineGeometry(elevations: number[], scale: number, baseline: number) {
@@ -1400,12 +1703,12 @@ function MountainSkyline({ focus, dusk }: { focus: { x: number; z: number }; dus
       {/* Surround Kathmandu Valley with DEM foothills & Himalayan skyline on all cardinal sides */}
       {foothills && [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((ry) => (
         <mesh key={`fh-${ry}`} geometry={foothills} rotation={[0, ry, 0]} position={[Math.sin(ry) * -520, 0, Math.cos(ry) * -520]}>
-          <meshStandardMaterial color={dusk ? '#46524d' : '#6f826c'} roughness={1} side={THREE.DoubleSide} fog={false} transparent opacity={dusk ? 0.65 : 0.72} />
+          <meshStandardMaterial color={dusk ? '#46524d' : '#6f826c'} roughness={1} side={THREE.DoubleSide} fog={false} transparent vertexColors opacity={dusk ? 0.65 : 0.72} />
         </mesh>
       ))}
       {himalaya && (
         <mesh geometry={himalaya} position={[0, 12, -960]}>
-          <meshStandardMaterial color={dusk ? '#5e6b74' : '#96aab4'} roughness={1} side={THREE.DoubleSide} fog={false} transparent opacity={dusk ? 0.72 : 0.8} />
+          <meshStandardMaterial color={dusk ? '#5e6b74' : '#96aab4'} roughness={1} side={THREE.DoubleSide} fog={false} transparent vertexColors opacity={dusk ? 0.72 : 0.8} />
         </mesh>
       )}
       {snow && (
@@ -1439,10 +1742,7 @@ function MountainSkyline({ focus, dusk }: { focus: { x: number; z: number }; dus
   );
 }
 
-function _unusedPlaceholder() { return null; }
-void _unusedPlaceholder;
-
-function DurbarPlazaLife({ center }: { center: [number, number] }) {
+function DurbarPlazaLife({ center, collides }: { center: [number, number]; collides?: (x: number, z: number, r: number) => boolean }) {
   const [cx, cz] = center;
   const stalls = useMemo(
     () => [
@@ -1463,28 +1763,49 @@ function DurbarPlazaLife({ center }: { center: [number, number] }) {
       { x: cx - 15.2, z: cz - 6.6, yaw: 0.4, name: 'vegetable_vendor' },
       { x: cx - 3.4, z: cz - 11.4, yaw: -0.2, name: 'shopkeeper_uncle' },
       { x: cx + 4.8, z: cz - 10.6, yaw: 0.1, name: 'newari_musician' },
-      { x: cx + 11.5, z: cz - 7.6, yaw: -0.4, name: 'grandmother_red_sari' },
-    ].map((v) => ({ ...v, y: groundHeight(v.x, v.z) })),
-    [cx, cz],
+      { x: cx + 12.8, z: cz - 6.7, yaw: -0.4, name: 'grandmother_red_sari' },
+    ]
+      .map((v) => ({ ...v, y: groundHeight(v.x, v.z) }))
+      .filter((v) => !collides || !collides(v.x, v.z, 0.5)),
+    [cx, cz, collides],
   );
-  const glbStalls: Record<number, string> = { 1: 'chiya_cart', 5: 'momo_stall' };
+  const ambient = useMemo(
+    () => [
+      { x: cx + 2.5, z: cz - 14.2, yaw: -0.3, name: 'buddhist_monk' },
+      { x: cx - 13.5, z: cz - 13.3, yaw: 0.6, name: 'grandmother_makasi' },
+      { x: cx + 7.8, z: cz - 14.6, yaw: -0.8, name: 'apron_porter' },
+      { x: cx - 1.2, z: cz - 6.2, yaw: 0.2, name: 'trekking_tourist' },
+    ]
+      .map((v) => ({ ...v, y: groundHeight(v.x, v.z) }))
+      .filter((v) => !collides || !collides(v.x, v.z, 0.5)),
+    [cx, cz, collides],
+  );
+  const glbStalls: Record<number, string> = {
+    1: 'chiya_cart', 2: 'chiya_pasal', 3: 'newari_khaja_ghar',
+    5: 'momo_stall', 6: 'pottery_shop', 7: 'bakery',
+  };
   const shrineY = groundHeight(cx - 2, cz - 18);
   const plazaPieces = useMemo(
     () => [
       { name: 'mani_prayer_wheel_wall', dx: -9, dz: -18, yaw: 0.2, scale: 1 },
-      { name: 'guardian_lion_pair', dx: -4.5, dz: -15.6, yaw: 0.1, scale: 1 },
+      { name: 'guardian_lion_pair', dx: -5.8, dz: -15.2, yaw: 0.1, scale: 1 },
       { name: 'dhunge_dhara_stone_spout', dx: 5.5, dz: -17, yaw: -0.4, scale: 1 },
       { name: 'brass_butter_lamp_stand', dx: 1.6, dz: -15.8, yaw: 0, scale: 1 },
       { name: 'ganesh_street_shrine', dx: 10, dz: -16, yaw: -0.5, scale: 1.1 },
       { name: 'tuki_lantern_post', dx: -13, dz: -16, yaw: 0, scale: 1 },
       { name: 'tuki_lantern_post', dx: 13, dz: -13, yaw: 0, scale: 1 },
-    ].map((p) => ({ ...p, x: cx + p.dx, z: cz + p.dz, y: groundHeight(cx + p.dx, cz + p.dz) })),
-    [cx, cz],
+    ]
+      .map((p) => ({ ...p, x: cx + p.dx, z: cz + p.dz, y: groundHeight(cx + p.dx, cz + p.dz) }))
+      .filter((p) => !collides || !collides(p.x, p.z, 1.1)),
+    [cx, cz, collides],
   );
   return (
     <group>
       {vendors.map((v, idx) => (
         <YatraProp key={`v-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} />
+      ))}
+      {ambient.map((v, idx) => (
+        <YatraProp key={`a-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} />
       ))}
       {plazaPieces.map((p, idx) => (
         <YatraProp key={`p-${idx}`} name={p.name} x={p.x} y={p.y} z={p.z} yaw={p.yaw} scale={p.scale} />
@@ -1726,19 +2047,26 @@ function Ground({ roads, terrain, roadRoughness = 0.92, asphaltPbr, cobblePbr }:
       {roads.map((road) => (
         <Road key={road.id} way={road} roughness={roadRoughness} asphaltPbr={asphaltPbr} cobblePbr={cobblePbr} />
       ))}
+      <RoadJunctions roads={roads} terrain={terrain} roughness={roadRoughness} asphaltPbr={asphaltPbr} />
     </group>
   );
 }
 
 /** Walking-mode avatar powered by the committed Yatra GLB with idle/walk clips. */
 function WalkerAvatar({ poseRef }: { poseRef: React.MutableRefObject<{ x: number; y: number; z: number; yaw: number; speed: number; visible: boolean }> }) {
-  const inst = useYatraSpawn('person_young_man', { castShadow: true, initialClip: 'idle' });
+  const riderStyle = useGame((state) => state.riderStyle);
+  const model = riderStyle === 'she' ? 'person_woman_kurta' : 'person_man_daura';
+  const inst = useYatraSpawn(model, { castShadow: true, initialClip: 'idle' });
+  const fit = useMemo(() => inst ? fitModelToHeight(inst.object, 1.72) : { scale: new THREE.Vector3(1, 1, 1), groundOffset: 0 }, [inst]);
+  useEffect(() => {
+    if (inst) inst.object.scale.copy(fit.scale);
+  }, [inst, fit.scale]);
   useFrame((_, delta) => {
     if (!inst) return;
     const p = poseRef.current;
     inst.object.visible = p.visible;
     if (!p.visible) return;
-    inst.object.position.set(p.x, p.y, p.z);
+    inst.object.position.set(p.x, p.y + fit.groundOffset, p.z);
     inst.object.rotation.set(0, p.yaw, 0);
     inst.play(Math.abs(p.speed) > 0.15 ? 'walk' : 'idle');
     inst.update(Math.min(delta, 0.05), 0);
@@ -1873,15 +2201,15 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 260,
     fogFar: 1800,
     ambient: '#e2ecfb',
-    ambientIntensity: 0.65,
+    ambientIntensity: 0.34,
     hemiSky: '#a8d0f8',
     hemiGround: '#6c6860',
-    hemiIntensity: 0.72,
+    hemiIntensity: 0.64,
     sun: '#fff4dc',
-    sunIntensity: 2.65,
+    sunIntensity: 3.15,
     sunPos: [140, 88, 60],
-    skyAtmosphere: { turbidity: 2.0, rayleigh: 0.85, mieCoefficient: 0.0018, mieDirectionalG: 0.76 },
-    post: { bloomStrength: 0.08, bloomThreshold: 1.35, exposure: 0.94, contrast: 1.05, saturation: 1.06, sunGlow: 0.03, sunTint: '#fff2d8' },
+    skyAtmosphere: { turbidity: 2.4, rayleigh: 0.9, mieCoefficient: 0.0020, mieDirectionalG: 0.76 },
+    post: { bloomStrength: 0.07, bloomThreshold: 1.4, exposure: 0.92, contrast: 1.08, saturation: 1.03, sunGlow: 0.03, sunTint: '#fff2d8' },
   },
   golden: {
     sky: '#85b0d8',
@@ -1889,15 +2217,15 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 240,
     fogFar: 1700,
     ambient: '#dce6f5',
-    ambientIntensity: 0.58,
+    ambientIntensity: 0.30,
     hemiSky: '#9fc5ec',
     hemiGround: '#625e57',
-    hemiIntensity: 0.68,
+    hemiIntensity: 0.58,
     sun: '#ffe0ab',
-    sunIntensity: 2.85,
+    sunIntensity: 3.35,
     sunPos: [-160, 56, -72],
-    skyAtmosphere: { turbidity: 2.2, rayleigh: 0.95, mieCoefficient: 0.0022, mieDirectionalG: 0.78 },
-    post: { bloomStrength: 0.1, bloomThreshold: 1.32, exposure: 0.95, contrast: 1.06, saturation: 1.08, sunGlow: 0.04, sunTint: '#ffe0ad' },
+    skyAtmosphere: { turbidity: 2.6, rayleigh: 1.0, mieCoefficient: 0.0024, mieDirectionalG: 0.78 },
+    post: { bloomStrength: 0.09, bloomThreshold: 1.36, exposure: 0.93, contrast: 1.09, saturation: 1.05, sunGlow: 0.04, sunTint: '#ffe0ad' },
   },
   dusk: {
     sky: '#182238',
@@ -1905,14 +2233,14 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 130,
     fogFar: 1150,
     ambient: '#7e96cc',
-    ambientIntensity: 0.45,
+    ambientIntensity: 0.28,
     hemiSky: '#5c74a8',
     hemiGround: '#24202b',
-    hemiIntensity: 0.42,
+    hemiIntensity: 0.36,
     sun: '#9fb4e8',
-    sunIntensity: 0.72,
+    sunIntensity: 0.95,
     sunPos: [-60, 90, 50],
-    post: { bloomStrength: 0.28, bloomThreshold: 0.92, exposure: 1.08, contrast: 1.08, saturation: 1.0, sunGlow: 0, sunTint: '#9fb4e8' },
+    post: { bloomStrength: 0.25, bloomThreshold: 0.95, exposure: 1.06, contrast: 1.1, saturation: 0.98, sunGlow: 0, sunTint: '#9fb4e8' },
   },
 };
 
@@ -1958,12 +2286,12 @@ function SceneLighting({
         castShadow
         shadow-mapSize={LOW_POWER ? [512, 512] : [2048, 2048]}
         shadow-radius={LOW_POWER ? 2 : 3}
-        shadow-camera-left={-130}
-        shadow-camera-right={130}
-        shadow-camera-top={130}
-        shadow-camera-bottom={-130}
-        shadow-bias={-0.0002}
-        shadow-normalBias={0.04}
+        shadow-camera-left={-90}
+        shadow-camera-right={90}
+        shadow-camera-top={90}
+        shadow-camera-bottom={-90}
+        shadow-bias={-0.00015}
+        shadow-normalBias={0.025}
       />
       <primitive object={target} />
       {dusk ? (
@@ -2037,6 +2365,10 @@ function chunkWays(data: ChunkPayload) {
   return { buildings, roads };
 }
 
+function uniqueById<T extends { id: number }>(items: T[]) {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}
+
 function GameScene({ world, started, terrain }: { world: OSMWorld; started: boolean; terrain: TerrainData | null }) {
   const [showColliderDebug, setShowColliderDebug] = useState(false);
   TERRAIN_GRID = terrain; // module singleton used by groundHeight() in render/physics
@@ -2071,8 +2403,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const lifeRef = useRef<LifeRef['current']>({
     // A distant sentinel prevents the first collision tick from treating
     // uninitialized agents as if they were clustered at the world origin.
-    traffic: Array.from({ length: 28 }, () => ({ x: 1e9, z: 1e9 })),
-    walkers: Array.from({ length: 22 }, () => ({ x: 1e9, z: 1e9 })),
+    traffic: Array.from({ length: AMBIENT_TRAFFIC_COUNT }, () => ({ x: 1e9, z: 1e9 })),
+    walkers: Array.from({ length: AMBIENT_PEDESTRIAN_COUNT }, () => ({ x: 1e9, z: 1e9 })),
     dogs: Array.from({ length: 4 }, () => ({ x: 1e9, z: 1e9 })),
     cows: Array.from({ length: 2 }, () => ({ x: 1e9, z: 1e9 })),
     birds: Array.from({ length: 20 }, () => ({ x: 1e9, z: 1e9 })),
@@ -2140,8 +2472,9 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
             });
             succeeded = true;
             break;
-          } catch {
+          } catch (error) {
             if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
+            else console.error(`Could not load Kathmandu data chunk ${key}`, error);
           }
         }
         requestedChunks.current.delete(key);
@@ -2150,15 +2483,23 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     }
   }, [chunkFocus]);
 
-  const { realBuildings, realRoads, realWater, chunkLandmarks } = useMemo(() => {
+  const { realBuildings, realRoads, realWater, chunkLandmarks, realSignals } = useMemo(() => {
     const buildings: OSMWay[] = [], roads: OSMWay[] = [], water: ChunkWater[] = [], landmarks: ChunkLandmark[] = [];
+    const signals: NonNullable<ChunkPayload['signals']> = [];
     for (const data of Object.values(loadedChunks)) {
       const ways = chunkWays(data);
       buildings.push(...ways.buildings); roads.push(...ways.roads);
       if (data.water) water.push(...data.water);
       if (data.landmarks) landmarks.push(...data.landmarks);
+      if (data.signals) signals.push(...data.signals);
     }
-    return { realBuildings: buildings, realRoads: roads, realWater: water, chunkLandmarks: landmarks };
+    return {
+      realBuildings: uniqueById(buildings),
+      realRoads: uniqueById(roads),
+      realWater: uniqueById(water),
+      chunkLandmarks: uniqueById(landmarks),
+      realSignals: uniqueById(signals),
+    };
   }, [loadedChunks]);
 
   const spatialIndex = useMemo(() => {
@@ -2169,22 +2510,42 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   // Force a minimap resync after streamed chunks change the road index
   useEffect(() => { lastMapSync.current.time = 0; }, [spatialIndex]);
   const roads = useMemo(() => queryGrid(spatialIndex.roads, chunkFocus.x, chunkFocus.z, LOW_POWER ? 130 : 175), [spatialIndex, chunkFocus]);
-  const renderBuildings = useMemo(() => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 130 : 210), [spatialIndex, chunkFocus]);
-  const detailedBuildings = useMemo(() => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 52 : 88), [spatialIndex, chunkFocus]);
-  const heroHouse = useMemo(() => {
-    const homes = renderBuildings.filter((building) => /^(house|residential|detached|terrace|semidetached_house)$/i.test(building.tags?.building ?? ''));
-    homes.sort((a, b) => {
-      const center = (way: OSMWay) => (way.geometry ?? []).reduce<[number, number]>((sum, point) => {
-        const [x, z] = localPoint(point); return [sum[0] + x / (way.geometry?.length ?? 1), sum[1] + z / (way.geometry?.length ?? 1)];
-      }, [0, 0]);
-      const [ax, az] = center(a), [bx, bz] = center(b);
-      return Math.hypot(ax - chunkFocus.x, az - chunkFocus.z) - Math.hypot(bx - chunkFocus.x, bz - chunkFocus.z);
-    });
-    return homes[0] ?? null;
-  }, [renderBuildings, chunkFocus]);
-  const facadeBuildings = useMemo(() => heroHouse ? detailedBuildings.filter((building) => building.id !== heroHouse.id) : detailedBuildings, [detailedBuildings, heroHouse]);
-  const heroBuildingEligible = !LOW_POWER && heroHouseEligible(heroHouse);
-  const treeBuildings = useMemo(() => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 140 : 190), [spatialIndex, chunkFocus]);
+  const trafficRoads = useMemo(
+    () => queryGrid(spatialIndex.roads, chunkFocus.x, chunkFocus.z, 450),
+    [spatialIndex, chunkFocus],
+  );
+  const renderBuildings = useMemo(
+    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 130 : 210)
+      .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
+    [spatialIndex, chunkFocus, roads],
+  );
+  const detailedBuildings = useMemo(
+    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 52 : 88)
+      .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
+    [spatialIndex, chunkFocus, roads],
+  );
+  // Choose detailed replacement buildings by stable OSM ID, not proximity, so
+  // an individual building never changes appearance as the player approaches.
+  const heroBuildings = useMemo(() => {
+    return renderBuildings
+      .filter((building) => {
+        const type = building.tags?.building ?? '';
+        const suitable = /^(yes|house|residential|detached|terrace|semidetached_house|apartments)$/i.test(type);
+        return suitable && !building.tags?.shop && !isReligious(building.tags ?? {})
+          && heroHouseEligible(building) && footprintAwayFromRoads(building, roads)
+          && Math.abs(building.id) % 59 === 0;
+      });
+  }, [renderBuildings, roads]);
+  const heroBuildingIds = useMemo(() => new Set(heroBuildings.map((building) => building.id)), [heroBuildings]);
+  const facadeBuildings = useMemo(
+    () => detailedBuildings.filter((building) => !heroBuildingIds.has(building.id)),
+    [detailedBuildings, heroBuildingIds],
+  );
+  const treeBuildings = useMemo(
+    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 140 : 190)
+      .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
+    [spatialIndex, chunkFocus, roads],
+  );
   const streetPropRoads = useMemo(() => roads.filter((road) => (road.geometry ?? []).some((point) => {
     const [x, z] = localPoint(point);
     return Math.hypot(x - chunkFocus.x, z - chunkFocus.z) < (LOW_POWER ? 78 : 112);
@@ -2194,7 +2555,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   // the bike must ride at ribbon height on roads to touch, not float/sink.
   const surfaceAt = (x: number, z: number) => {
     let bestDist = Infinity, bestHalf = 0;
-    for (const road of roads) {
+    for (const road of queryGrid(spatialIndex.roads, x, z, 18)) {
       const pts = road.geometry ?? [];
       for (let i = 1; i < pts.length; i++) {
         const a = localPoint(pts[i - 1]), b = localPoint(pts[i]);
@@ -2210,15 +2571,15 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const [textureVersion, setTextureVersion] = useState(0);
   const bump = useCallback(() => setTextureVersion((v) => v + 1), []);
   const brickPbr = useMemo(
-    () => createKathmanduPbrSet('newari_brick.webp', 'brick', { repeatX: 0.22, repeatY: 0.22, normalStrength: 2.0, roughMin: 0.72, roughMax: 0.96, invertRoughness: true }, bump),
+    () => createKathmanduPbrSet('newari_brick.webp', 'brick', { repeatX: 2.2, repeatY: 2.2, normalStrength: 1.25, roughMin: 0.72, roughMax: 0.96, invertRoughness: true }, bump),
     [bump],
   );
   const plasterPbr = useMemo(
-    () => createKathmanduPbrSet('weathered_plaster.webp', 'plaster', { repeatX: 0.18, repeatY: 0.18, normalStrength: 1.4, roughMin: 0.78, roughMax: 0.98, invertRoughness: true }, bump),
+    () => createKathmanduPbrSet('weathered_plaster.webp', 'plaster', { repeatX: 1.25, repeatY: 1.25, normalStrength: 0.6, roughMin: 0.82, roughMax: 0.97, invertRoughness: true }, bump),
     [bump],
   );
   const roofPbr = useMemo(
-    () => createKathmanduPbrSet('clay_roof_tiles.webp', 'roof', { repeatX: 0.28, repeatY: 0.28, normalStrength: 2.3, roughMin: 0.68, roughMax: 0.94, invertRoughness: true }, bump),
+    () => createKathmanduPbrSet('clay_roof_tiles.webp', 'roof', { repeatX: 2.0, repeatY: 2.0, normalStrength: 1.6, roughMin: 0.68, roughMax: 0.94, invertRoughness: true }, bump),
     [bump],
   );
   const asphaltPbr = useMemo(
@@ -2258,6 +2619,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const setSuspensionDisplacement = useGame((state) => state.setSuspensionDisplacement);
 
   const position = useRef({ x: initialSpawn.x, z: initialSpawn.z, heading: initialSpawn.heading, speed: 0, wheelie: 0, stoppie: 0, lean: 0 });
+  const rollRef = useRef(0);
   const view = useMemo(() => new THREE.Vector3(), []);
   const look = useMemo(() => new THREE.Vector3(), []);
   const lastStoreSync = useRef(0);
@@ -2427,7 +2789,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       p.lean = physics.leanAngle;
       engineSoundUpdate(physics.rpm, input.forward, p.speed, true, input.boost, input.brake);
 
-      const obstacles = queryGrid(spatialIndex.buildings, p.x, p.z, 50);
+      const obstacles = queryGrid(spatialIndex.buildings, p.x, p.z, 8);
+      const bikeCollidesAt = (x: number, z: number) => collidesWithBike(x, z, p.heading, obstacles);
       // Safety depenetration if ever overlapping a building footprint
       const wallNow = nearestWallInfo(p.x, p.z, obstacles);
       if (wallNow.inside) {
@@ -2443,7 +2806,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         const mx = dx / steps, mz = dz / steps;
         let sx = p.x, sz = p.z;
         for (let i = 0; i < steps; i++) {
-          if (!collidesWithBuildings(sx + mx, sz + mz, obstacles)) {
+          if (!bikeCollidesAt(sx + mx, sz + mz)) {
             sx += mx;
             sz += mz;
           } else {
@@ -2457,7 +2820,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
               const push = wall.dist < 0.85 ? (0.85 - wall.dist) * 0.25 : 0;
               const nxPos = sx + slideX + wall.nx * push;
               const nzPos = sz + slideZ + wall.nz * push;
-              if (!collidesWithBuildings(nxPos, nzPos, obstacles) && Math.abs(proj) > 0.0001) {
+              if (!bikeCollidesAt(nxPos, nzPos) && Math.abs(proj) > 0.0001) {
                 sx = nxPos;
                 sz = nzPos;
                 p.speed *= 0.975;
@@ -2465,10 +2828,10 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
               }
             }
             if (!moved) {
-              if (!collidesWithBuildings(sx + mx, sz, obstacles)) {
+              if (!bikeCollidesAt(sx + mx, sz)) {
                 sx += mx;
                 p.speed *= 0.95;
-              } else if (!collidesWithBuildings(sx, sz + mz, obstacles)) {
+              } else if (!bikeCollidesAt(sx, sz + mz)) {
                 sz += mz;
                 p.speed *= 0.95;
               } else {
@@ -2557,11 +2920,34 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     const groundY = surfaceAt(p.x, p.z);
     const activeGroundY = game.onFoot ? surfaceAt(f.x, f.z) : groundY;
     if (root.current) {
-      pitchRef.current = THREE.MathUtils.damp(pitchRef.current, 0, 10, dt);
+      const forwardX = Math.sin(p.heading), forwardZ = -Math.cos(p.heading);
+      const rightX = Math.cos(p.heading), rightZ = Math.sin(p.heading);
+      const pitchTarget = game.onFoot ? 0 : THREE.MathUtils.clamp(
+        -Math.atan2(
+          surfaceAt(p.x + forwardX * 0.9, p.z + forwardZ * 0.9)
+            - surfaceAt(p.x - forwardX * 0.9, p.z - forwardZ * 0.9),
+          1.8,
+        ),
+        -0.35,
+        0.35,
+      );
+      const bikeRightX = -rightX, bikeRightZ = -rightZ;
+      const rollTarget = game.onFoot ? 0 : THREE.MathUtils.clamp(
+        Math.atan2(
+          surfaceAt(p.x + bikeRightX * 0.45, p.z + bikeRightZ * 0.45)
+            - surfaceAt(p.x - bikeRightX * 0.45, p.z - bikeRightZ * 0.45),
+          0.9,
+        ),
+        -0.35,
+        0.35,
+      );
+      pitchRef.current = THREE.MathUtils.damp(pitchRef.current, pitchTarget, 8, dt);
+      rollRef.current = THREE.MathUtils.damp(rollRef.current, rollTarget, 8, dt);
       root.current.rotation.order = 'YXZ';
       root.current.position.set(p.x, groundY - 0.02, p.z);
       root.current.rotation.y = Math.PI - p.heading;
-      root.current.rotation.x = 0;
+      root.current.rotation.x = pitchRef.current;
+      root.current.rotation.z = rollRef.current;
     }
 
     // Update walking-mode GLB avatar pose
@@ -2598,10 +2984,23 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         }
       }
 
-      let prompt: { label: string; kind: 'tea' | 'temple' | 'viewpoint' | 'mount' } | null = null;
+      let prompt: { label: string; kind: 'tea' | 'temple' | 'viewpoint' | 'mount' | 'npc' } | null = null;
       if (game.onFoot && Math.hypot(f.x - p.x, f.z - p.z) < 4.8) {
         prompt = { label: 'Mount motorcycle', kind: 'mount' };
       } else {
+        if (game.onFoot) {
+          const npcSpots = [
+            { x: durbarCenter[0] - 3.4, z: durbarCenter[1] - 11.4, name: 'Asha', role: 'Kirāna shopkeeper', lines: ['Namaste! I sell tea, rice, and a little bit of every story in Asan.', 'The old lanes are busy today. Take the wider road if you are riding to Pashupatinath.', 'Have a good journey, and keep your helmet on!'] },
+            { x: durbarCenter[0] - 15.2, z: durbarCenter[1] - 6.6, name: 'Maya', role: 'Vegetable vendor', lines: ['Fresh vegetables today, brother or sister!', 'Durbar Square is beautiful early in the morning, before the crowds arrive.', 'Thank you—come back for tomatoes when the sun gets low.'] },
+            { x: durbarCenter[0] + 12.8, z: durbarCenter[1] - 6.7, name: 'Laxmi', role: 'Market visitor', lines: ['Namaste! Are you exploring the old city by bike?', 'The best view is near the square, but walk slowly—there are many small shrines here.', 'Enjoy Kathmandu!'] },
+          ];
+          for (const npc of npcSpots) {
+            if (Math.hypot(activeX - npc.x, activeZ - npc.z) < 4.2) {
+              prompt = { label: `Talk to ${npc.name} · ${npc.role}`, kind: 'npc' };
+              break;
+            }
+          }
+        }
         for (const stall of teaStallsRef.current) {
           if (Math.hypot(activeX - stall.x, activeZ - stall.z) < 5.5) {
             prompt = { label: 'Sip chiya (+15 XP)', kind: 'tea' };
@@ -2633,9 +3032,21 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       const prompt = game.interactionPrompt;
       if (prompt && elapsed - lastInteractAt.current > 1.5) {
         lastInteractAt.current = elapsed;
-        if (prompt.kind === 'tea') { game.addXp(15); engineSoundChime('tea'); }
+        if (prompt.kind === 'tea') { game.addXp(15); engineSoundChime('tea'); engineSoundShopBell(activeX, activeZ); }
         else if (prompt.kind === 'temple') { game.addXp(15); engineSoundChime('pickup'); }
         else if (prompt.kind === 'viewpoint') { game.addXp(20); engineSoundChime('discover'); }
+        else if (prompt.kind === 'npc') {
+          const npcSpots = [
+            { x: durbarCenter[0] - 3.4, z: durbarCenter[1] - 11.4, name: 'Asha', role: 'Kirāna shopkeeper', lines: ['Namaste! I sell tea, rice, and a little bit of every story in Asan.', 'The old lanes are busy today. Take the wider road if you are riding to Pashupatinath.', 'Have a good journey, and keep your helmet on!'] },
+            { x: durbarCenter[0] - 15.2, z: durbarCenter[1] - 6.6, name: 'Maya', role: 'Vegetable vendor', lines: ['Fresh vegetables today, brother or sister!', 'Durbar Square is beautiful early in the morning, before the crowds arrive.', 'Thank you—come back for tomatoes when the sun gets low.'] },
+            { x: durbarCenter[0] + 12.8, z: durbarCenter[1] - 6.7, name: 'Laxmi', role: 'Market visitor', lines: ['Namaste! Are you exploring the old city by bike?', 'The best view is near the square, but walk slowly—there are many small shrines here.', 'Enjoy Kathmandu!'] },
+          ];
+          const npc = npcSpots.find((item) => Math.hypot(activeX - item.x, activeZ - item.z) < 4.2);
+          if (npc) {
+            engineSoundDialogue();
+            game.openDialogue(npc.name, npc.role, npc.lines);
+          }
+        }
       }
     }
 
@@ -2682,7 +3093,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       }
     } else {
       const speedAbs = Math.abs(activeSpeed);
-      const targetFov = game.onFoot ? 54 : (cameraMode === 'cockpit' ? 58 + Math.min(10, speedAbs * 0.28) : cameraMode === 'first' ? 56 + Math.min(8, speedAbs * 0.24) : 52 + Math.min(6, speedAbs * 0.16));
+      const targetFov = game.onFoot ? 54 : (cameraMode === 'cockpit' ? 58 + Math.min(10, speedAbs * 0.28) : cameraMode === 'first' ? 56 + Math.min(8, speedAbs * 0.24) : 56 + Math.min(5, speedAbs * 0.12));
       if (cam.isPerspectiveCamera && Math.abs(cam.fov - targetFov) > 0.1) {
         cam.fov = THREE.MathUtils.damp(cam.fov, targetFov, 6, dt);
         cam.updateProjectionMatrix();
@@ -2707,8 +3118,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         view.set(p.x + fwdX * 0.35, groundY + 1.62 + shake, p.z + fwdZ * 0.35);
         look.set(p.x + fwdX * 28, groundY + 1.35 + shake, p.z + fwdZ * 28);
       } else {
-        view.set(p.x - fwdX * 11.5, groundY + 5.6 + shake, p.z - fwdZ * 11.5);
-        look.set(p.x + fwdX * 9, groundY + 1.35, p.z + fwdZ * 9);
+        view.set(p.x - fwdX * 15, groundY + 7.2 + shake, p.z - fwdZ * 15);
+        look.set(p.x + fwdX * 12, groundY + 1.45, p.z + fwdZ * 12);
       }
 
       if (!cameraInitialized.current) {
@@ -2724,7 +3135,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       }
     }
 
-    engineSoundSetListener(Math.sin(activeHeading), -Math.cos(activeHeading));
+    engineSoundSetListener(Math.sin(activeHeading), -Math.cos(activeHeading), activeX, activeZ);
     engineSoundAmbientUpdate(
       activeX, activeZ,
       lifeRef.current.traffic, lifeRef.current.walkers, lifeRef.current.dogs, lifeRef.current.birds,
@@ -2773,20 +3184,39 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
             : timeOfDay === 'golden' ? 0.00095
               : 0.00085;
 
-  // Lightweight procedural PBR environment map (no external HDR download).
+  // Physical outdoor PBR environment: atmospheric sky dome + warm earth bounce.
+  // Gives metal, glass and plaster realistic sky reflections instead of studio light panels.
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
-    const room = new RoomEnvironment();
-    const envTarget = pmrem.fromScene(room, 0.04);
+    const envScene = new THREE.Scene();
+    const sky = new SkyDome();
+    sky.scale.setScalar(90);
+    const atmo = effectiveLights.skyAtmosphere;
+    const uniforms = sky.material.uniforms;
+    uniforms.turbidity.value = atmo?.turbidity ?? 8;
+    uniforms.rayleigh.value = atmo?.rayleigh ?? 1.2;
+    uniforms.mieCoefficient.value = atmo?.mieCoefficient ?? 0.004;
+    uniforms.mieDirectionalG.value = atmo?.mieDirectionalG ?? 0.8;
+    uniforms.sunPosition.value.copy(sunDirection);
+    envScene.add(sky);
+
+    const groundGeo = new THREE.SphereGeometry(42, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+    const groundMat = new THREE.MeshBasicMaterial({ color: dusk ? '#1c2230' : '#8d806c', side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(groundGeo, groundMat));
+
+    const envTarget = pmrem.fromScene(envScene, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = dusk ? 0.32 : 0.62;
+    scene.environmentIntensity = dusk ? 0.42 : 0.8;
     return () => {
       if (scene.environment === envTarget.texture) scene.environment = null;
       envTarget.dispose();
-      room.dispose();
+      sky.geometry.dispose();
+      sky.material.dispose();
+      groundGeo.dispose();
+      groundMat.dispose();
       pmrem.dispose();
     };
-  }, [gl, scene, dusk]);
+  }, [gl, scene, dusk, effectiveLights, sunDirection]);
 
   return (
     <>
@@ -2823,23 +3253,20 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       <GrassCover roads={roads} buildings={treeBuildings} focus={chunkFocus} />
       <Water items={realWater} />
       <group>
-        {renderBuildings.map((way) => (
-          heroBuildingEligible && heroHouse && way.id === heroHouse.id ? null : (
-            <Building key={way.id} way={way} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
-          )
+        {renderBuildings.map((way) => heroBuildingIds.has(way.id) ? null : (
+          <Building key={way.id} way={way} terrain={terrain} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
         ))}
       </group>
-      {heroBuildingEligible && heroHouse && <HeroNewariBuilding way={heroHouse} />}
+      {heroBuildings.map((way) => <KathmanduBuildingAsset key={way.id} way={way} />)}
       {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 260)} />}
       <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} />
-      <HeroHouseFront way={heroBuildingEligible ? null : heroHouse} />
       <StreetTrees roads={roads} nearbyBuildings={treeBuildings} />
       <StreetKit roads={streetPropRoads} focus={chunkFocus} detailRadius={LOW_POWER ? 78 : 112} toLocal={toLocal} groundY={groundHeight} collides={collidesCb} widthOf={widthOfCb} dusk={dusk} polesRef={poleRef} teaStallsRef={teaStallsRef} lowPower={LOW_POWER} />
-      <Life roads={roads} toLocal={toLocal} groundY={groundHeight} widthOf={widthOfCb} plaza={[durbarCenter[0], durbarCenter[1]]} lifeRef={lifeRef} collides={collidesCb} lowPower={LOW_POWER} />
+      <Life roads={trafficRoads} signals={realSignals} toLocal={toLocal} groundY={groundHeight} widthOf={widthOfCb} plaza={[durbarCenter[0], durbarCenter[1]]} lifeRef={lifeRef} collides={collidesCb} lowPower={LOW_POWER} />
       <Temples landmarks={chunkLandmarks} focus={chunkFocus} toLocal={toLocal} groundY={groundHeight} limit={LOW_POWER ? 3 : 5} />
       {(() => { const lm = chunkLandmarks.find((l) => /taleju temple/i.test(l.name)); const [px, pz] = lm ? toLocal(lm.lon, lm.lat) : toLocal(85.307922, 27.704951); return <DurbarPagoda x={px} z={pz} groundY={groundHeight} />; })()}
       {nearDharahara && <DharaharaTower x={dharaharaLocal[0]} z={dharaharaLocal[1]} groundY={groundHeight} />}
-      {nearDurbar && <DurbarPlazaLife center={[durbarCenter[0], durbarCenter[1]]} />}
+      {nearDurbar && <DurbarPlazaLife center={[durbarCenter[0], durbarCenter[1]]} collides={collidesCb} />}
       {started && deliverySpot && (
         <DeliveryMarker
           x={deliverySpot.x} z={deliverySpot.z}

@@ -8,6 +8,7 @@ export type PbrTextureSet = {
 };
 
 const BASE = '/textures/kathmandu/';
+const LOW_POWER = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 
 /**
  * Derive a tangent-space normal map and a roughness map from an image or canvas
@@ -25,7 +26,7 @@ function buildDerivedMaps(
     repeatY: number;
   },
 ): { normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const size = 256;
+  const size = LOW_POWER ? 256 : 512;
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = size;
   srcCanvas.height = size;

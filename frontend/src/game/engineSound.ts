@@ -19,6 +19,7 @@ let trafficBed: Bed | null = null;
 let crowdBed: Bed | null = null;
 let rainGain: GainNode | null = null;
 let listenerForward = { x: 0, z: -1 };
+let listenerPosition = { x: 0, z: 0 };
 let lastAmbientUpdate = 0;
 let nextHorn = 6;
 let nextBell = 12;
@@ -30,13 +31,8 @@ type Point = { x: number; z: number };
 function setPan(panner: PannerNode, x: number, z: number) {
   if (!ctx) return;
   // Sync WebAudio listener position and orientation (approximates Three.js AudioListener for HRTF panning).
-  if (ctx.listener.positionX) {
-    ctx.listener.positionX.setTargetAtTime(0, ctx.currentTime, 0.05);
-    ctx.listener.positionY.setTargetAtTime(0, ctx.currentTime, 0.05);
-    ctx.listener.positionZ.setTargetAtTime(0, ctx.currentTime, 0.05);
-  }
-  const rx = x - (ctx.listener.positionX?.value ?? 0);
-  const rz = z - (ctx.listener.positionZ?.value ?? 0);
+  const rx = x - listenerPosition.x;
+  const rz = z - listenerPosition.z;
   // Rotate world delta into camera-heading space so passing horns/bells pan authentically left/right.
   const fx = listenerForward.x, fz = listenerForward.z;
   const rightX = -fz, rightZ = fx;
@@ -160,9 +156,10 @@ export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number
   }
 }
 
-export function engineSoundSetListener(forwardX: number, forwardZ: number) {
+export function engineSoundSetListener(forwardX: number, forwardZ: number, playerX = 0, playerZ = 0) {
   const len = Math.hypot(forwardX, forwardZ) || 1;
   listenerForward = { x: forwardX / len, z: forwardZ / len };
+  listenerPosition = { x: playerX, z: playerZ };
 }
 
 export function engineSoundHorn() {
@@ -203,6 +200,28 @@ export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud' | 
   else if (kind === 'discover') { tone(587, 0, 0.16); tone(784, 0.1, 0.18); tone(1047, 0.2, 0.35); }
   else if (kind === 'tea') { tone(523, 0, 0.2, 'triangle', 0.12); tone(659, 0.14, 0.28, 'triangle', 0.11); }
   else tone(70, 0, 0.14, 'sine', 0.3); // thud
+}
+
+export function engineSoundDialogue() {
+  if (!ctx || muted) return;
+  const t = ctx.currentTime;
+  const notes = [392, 494, 587];
+  notes.forEach((freq, i) => {
+    const osc = ctx!.createOscillator();
+    const gain = ctx!.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t + i * 0.09);
+    gain.gain.setValueAtTime(0.001, t + i * 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.055, t + i * 0.09 + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.34);
+    osc.connect(gain); gain.connect(master ?? ctx!.destination);
+    osc.start(t + i * 0.09); osc.stop(t + i * 0.09 + 0.36);
+  });
+}
+
+export function engineSoundShopBell(playerX: number, playerZ: number) {
+  if (!ctx || muted) return;
+  oneShot([880, 1320, 1760], playerX, playerZ, 0.9, 'sine', 0.045);
 }
 
 function nearest(points: Point[], x: number, z: number): { point: Point; distance: number } | null {
