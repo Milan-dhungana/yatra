@@ -205,6 +205,7 @@ export function useYatraSpawn(
       setInstance(null);
       return;
     }
+    setInstance(null);
     let alive = true;
     let spawned: YatraInstance | null = null;
     void spawnYatraInstance(name, { castShadow, initialClip })
@@ -216,8 +217,11 @@ export function useYatraSpawn(
         spawned = inst;
         setInstance(inst);
       })
-      .catch(() => {
-        if (alive) setInstance(null);
+      .catch((error: unknown) => {
+        if (alive) {
+          console.error(`Could not load Yatra asset "${name}"`, error);
+          setInstance(null);
+        }
       });
     return () => {
       alive = false;
@@ -225,7 +229,7 @@ export function useYatraSpawn(
     };
   }, [name, castShadow, initialClip]);
 
-  return instance;
+  return instance?.name === name ? instance : null;
 }
 
 /** Warm a bounded list of assets in the background (safe to ignore failures). */
@@ -262,18 +266,25 @@ export const TRAFFIC_GLB_MAP: Record<number, string> = {
 
 // Richer rotating variety pool so nearby vehicles show diverse real Nepal models
 export const TRAFFIC_GLB_VARIANTS: Record<number, readonly string[]> = {
-  0: ['motorcycle_red', 'motorcycle_ridehail'],
+  0: ['motorcycle_red', 'motorcycle_ridehail', 'nepal_full_motorcycle'],
   1: ['scooter_white', 'scooter_red', 'delivery_scooter_with_rider'],
   2: ['car_hatchback', 'car_sedan', 'car_compact_ev_suv'],
-  3: ['taxi', 'kathmandu_taxi'],
-  4: ['safa_tempo', 'tempo_three_wheeler'],
-  5: ['microbus'],
-  6: ['bus_city_green', 'bus_local_blue', 'bus_tourist_coach'],
+  3: ['taxi', 'kathmandu_taxi', 'nepal_light_taxi_hatchback'],
+  4: ['safa_tempo', 'tempo_three_wheeler', 'nepal_light_safa_tempo'],
+  5: ['microbus', 'nepal_light_microbus'],
+  6: ['bus_city_green', 'bus_local_blue', 'bus_tourist_coach', 'nepal_light_local_bus'],
   7: ['jeep_4x4', 'jeep_hill_green'],
   8: ['cycle_rickshaw', 'kathmandu_cycle_rickshaw'],
 };
 
 export const PEDESTRIAN_GLB_VARIANTS = [
+  'nepal_light_shopkeeper',
+  'nepal_light_university_student',
+  'nepal_light_office_worker',
+  'nepal_light_street_vendor',
+  'nepal_light_tourist',
+  'nepal_light_elderly_pedestrian',
+  'nepal_light_traffic_police',
   'person_man_daura',
   'person_woman_sari',
   'person_woman_kurta',

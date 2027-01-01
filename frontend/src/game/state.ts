@@ -170,7 +170,7 @@ export const useGame = create<GameState>((set, get) => ({
   riderStyle: readStorage<RiderStyle>(RIDER_STORAGE_KEY, RIDER_STYLES, 'he'),
   onFoot: false,
   canMountBike: true,
-  timeOfDay: readStorage<TimeOfDay>(TIME_STORAGE_KEY, TIME_OPTIONS, 'golden'),
+  timeOfDay: readStorage<TimeOfDay>(TIME_STORAGE_KEY, TIME_OPTIONS, 'dusk'),
   autoTimeCycle: false,
   weather: 'clear',
   bikeVariant: readStorage<BikeVariant>(BIKE_STORAGE_KEY, BIKE_VARIANTS, 'classic'),

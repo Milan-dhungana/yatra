@@ -1,6 +1,6 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Html, OrbitControls, Sky, Stars } from '@react-three/drei';
+import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Sky as SkyDome } from 'three/addons/objects/Sky.js';
 import { PostFX } from './postfx';
@@ -50,7 +50,7 @@ type ChunkPayload = {
 const REAL_BBOX = { minLon: 85.242748, maxLon: 85.429859, minLat: 27.644454, maxLat: 27.819797 };
 const CHUNK_M = 500;
 // Phone/low-power profile: smaller draw radii, no shadow map, plus-shaped chunk fetch.
-const LOW_POWER = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency <= 4 || (typeof window !== 'undefined' && window.innerWidth < 820));
+const LOW_POWER = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency <= 2 || (typeof window !== 'undefined' && window.innerWidth < 820));
 
 // Food-delivery loop: real Kathmandu Valley OSM landmark coordinates.
 type DeliveryPlace = { name: string; coord: Coordinates };
@@ -1048,12 +1048,40 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
   );
 }
 
-function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1 }: {
+function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1, fitSize, fallback }: {
   name: string; x?: number; y?: number; z?: number; yaw?: number; scale?: number | [number, number, number];
+  fitSize?: [number, number, number]; fallback?: ReactNode;
 }) {
   const inst = useYatraSpawn(name, { castShadow: true });
-  if (!inst) return null;
-  return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} scale={scale} />;
+  const fit = useMemo(() => {
+    if (!inst || !fitSize) return null;
+    inst.object.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(inst.object);
+    const size = bounds.getSize(new THREE.Vector3());
+    const fittedScale: [number, number, number] = [
+      fitSize[0] / Math.max(size.x, 0.001),
+      fitSize[1] / Math.max(size.y, 0.001),
+      fitSize[2] / Math.max(size.z, 0.001),
+    ];
+    const center = bounds.getCenter(new THREE.Vector3());
+    return {
+      scale: fittedScale,
+      offset: [
+        -center.x * fittedScale[0],
+        -bounds.min.y * fittedScale[1],
+        -center.z * fittedScale[2],
+      ] as [number, number, number],
+    };
+  }, [inst, fitSize]);
+  if (!inst) return fallback ?? null;
+  const position: [number, number, number] = fit
+    ? [
+      x + fit.offset[0] * Math.cos(yaw) + fit.offset[2] * Math.sin(yaw),
+      y + fit.offset[1],
+      z - fit.offset[0] * Math.sin(yaw) + fit.offset[2] * Math.cos(yaw),
+    ]
+    : [x, y, z];
+  return <primitive object={inst.object} position={position} rotation={[0, yaw, 0]} scale={fit?.scale ?? scale} />;
 }
 
 function facadeOf(way: OSMWay) {
@@ -1094,72 +1122,13 @@ function facadeOf(way: OSMWay) {
 
 // Upgrades selected OSM residential footprints with detailed Kathmandu GLBs.
 // Selection is ID-based so approach distance never changes a house's model.
-function HeroNewariBuilding({ way }: { way: OSMWay }) {
+function HeroNewariBuilding({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
   const info = useMemo(() => {
     const f = facadeOf(way);
     if (!f) return null;
     const height = buildingHeight(way.tags ?? {}, way.id);
-    const name = height > 6.5 ? 'bahal_house_3storey' : height > 5.2 ? 'courtyard_house_with_wing' : (Math.abs(way.id) % 2 ? 'townhouse_2storey' : 'potter_house_brick');
-    const sizes: Record<string, [number, number, number, number]> = {
-      bahal_house_3storey: [6.54, 6.01, 4.968, 0.114],
-      courtyard_house_with_wing: [7.84, 4.99, 4.94, 0],
-      townhouse_2storey: [4.14, 4.56, 4.34, 0.1],
-      potter_house_brick: [5.14, 4.56, 4.89, 0],
-    };
-    const [baseW, baseH, baseD, baseZ] = sizes[name];
-    const sx = THREE.MathUtils.clamp(f.width / baseW, 0.7, 1.45);
-    const sz = THREE.MathUtils.clamp(f.depth / baseD, 0.7, 1.45);
-    // Keep the height proportionate to the footprint so the house never looks
-    // like a stretched tower or a flattened slab.
-    const rawSy = THREE.MathUtils.clamp(height / baseH, 0.8, 1.55);
-    const sy = THREE.MathUtils.clamp(rawSy, Math.min(sx, sz) * 0.85, Math.max(sx, sz) * 1.2);
-    return { name, f, scale: [sx, sy, sz] as [number, number, number], zOff: baseZ * sz };
-  }, [way]);
-  if (!info) return null;
-  // Center the model on the OSM footprint (not on the street facade edge),
-  // compensating for the small +Z offset in the GLB bounds.
-  return (
-    <YatraProp
-      name={info.name}
-      x={info.f.cx - info.f.nx * info.zOff}
-      y={info.f.baseY}
-      z={info.f.cz - info.f.nz * info.zOff}
-      yaw={info.f.yaw}
-      scale={info.scale}
-    />
-  );
-}
-
-function HeroKathmanduBuilding({ way }: { way: OSMWay }) {
-  const info = useMemo(() => {
-    const f = facadeOf(way);
-    if (!f) return null;
-    const height = buildingHeight(way.tags ?? {}, way.id);
-    const pool = height >= 10
-      ? ['concrete_frame_house_4storey', 'curved_balcony_building', 'pillar_building_under_construction']
-      : height >= 7
-        ? ['brick_apartment_outer_stairs', 'colorful_mixed_use_building', 'commercial_midrise_shopfront', 'rooftop_water_tanks_laundry']
-        : ['contemporary_commercial_2storey', 'cantilevered_balcony', 'exterior_staircase_entry', 'glass_door_shop_unit'];
-    const id = Math.abs(way.id);
-    const name = pool[id % pool.length];
-    const bases: Record<string, [number, number, number]> = {
-      concrete_frame_house_4storey: [4.7, 6.75, 4.2],
-      curved_balcony_building: [5.6, 6.81, 3],
-      pillar_building_under_construction: [4.8, 4.8, 3.2],
-      brick_apartment_outer_stairs: [4.378, 4.826, 4.2],
-      colorful_mixed_use_building: [5.2, 5.35, 4.2],
-      commercial_midrise_shopfront: [4.7, 5.35, 3.71],
-      rooftop_water_tanks_laundry: [5, 3.9, 3.4],
-      contemporary_commercial_2storey: [4.2, 3.95, 3.21],
-      cantilevered_balcony: [4.8, 3.16, 2.8],
-      exterior_staircase_entry: [4.45, 3.6, 2.15],
-      glass_door_shop_unit: [3.9, 2.95, 2.7],
-    };
-    const base = bases[name];
-    const sx = THREE.MathUtils.clamp(f.width / base[0], 0.7, 1.45);
-    const sz = THREE.MathUtils.clamp(f.depth / base[2], 0.7, 1.45);
-    const sy = THREE.MathUtils.clamp(height / base[1], 0.8, 1.5);
-    return { name, f, scale: [sx, sy, sz] as [number, number, number] };
+    const name = height > 6.5 ? 'nepal_light_bahal_monastery' : height > 5.2 ? 'nepal_light_newari_courtyard_building' : (Math.abs(way.id) % 2 ? 'nepal_light_newari_townhouse' : 'nepal_light_newari_shop_house');
+    return { name, f, fitSize: [f.width, height, f.depth] as [number, number, number] };
   }, [way]);
   if (!info) return null;
   return (
@@ -1169,7 +1138,36 @@ function HeroKathmanduBuilding({ way }: { way: OSMWay }) {
       y={info.f.baseY}
       z={info.f.cz}
       yaw={info.f.yaw}
-      scale={info.scale}
+      fitSize={info.fitSize}
+      fallback={fallback}
+    />
+  );
+}
+
+function HeroKathmanduBuilding({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
+  const info = useMemo(() => {
+    const f = facadeOf(way);
+    if (!f) return null;
+    const height = buildingHeight(way.tags ?? {}, way.id);
+    const pool = height >= 10
+      ? ['nepal_light_apartment_building', 'nepal_light_concrete_residential_house', 'nepal_light_commercial_building']
+      : height >= 7
+        ? ['nepal_light_apartment_building', 'nepal_light_commercial_building', 'nepal_light_concrete_residential_house', 'nepal_light_commercial_building']
+        : ['nepal_light_concrete_residential_house', 'nepal_light_commercial_building', 'nepal_light_commercial_building', 'nepal_light_commercial_building'];
+    const id = Math.abs(way.id);
+    const name = pool[id % pool.length];
+    return { name, f, fitSize: [f.width, height, f.depth] as [number, number, number] };
+  }, [way]);
+  if (!info) return null;
+  return (
+    <YatraProp
+      name={info.name}
+      x={info.f.cx}
+      y={info.f.baseY}
+      z={info.f.cz}
+      yaw={info.f.yaw}
+      fitSize={info.fitSize}
+      fallback={fallback}
     />
   );
 }
@@ -1178,14 +1176,19 @@ function heroHouseEligible(way: OSMWay | null): boolean {
   if (!way) return false;
   const f = facadeOf(way);
   if (!f) return false;
-  return f.width >= 4 && f.width <= 18 && f.depth >= 3 && f.depth <= 14;
+  return f.width >= 4 && f.width <= 42 && f.depth >= 3 && f.depth <= 36;
 }
 
-function KathmanduBuildingAsset({ way }: { way: OSMWay }) {
+function heroBuildingRank(id: number) {
+  const mixed = Math.imul(id ^ (id >>> 16), 0x45d9f3b);
+  return (mixed ^ (mixed >>> 16)) >>> 0;
+}
+
+function KathmanduBuildingAsset({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
   const archetype = classifyArchetype(way.id, way.tags ?? {});
   return archetype === 'newari_house' || archetype === 'newari_shop'
-    ? <HeroNewariBuilding way={way} />
-    : <HeroKathmanduBuilding way={way} />;
+    ? <HeroNewariBuilding way={way} fallback={fallback} />
+    : <HeroKathmanduBuilding way={way} fallback={fallback} />;
 }
 
 function footprintAwayFromRoads(way: OSMWay, roads: OSMWay[]): boolean {
@@ -1800,10 +1803,10 @@ function DurbarPlazaLife({ center, collides }: { center: [number, number]; colli
   // Detailed Kathmandu Pack characters beside the Durbar market stalls
   const vendors = useMemo(
     () => [
-      { x: cx - 15.2, z: cz - 6.6, yaw: 0.4, name: 'vegetable_vendor' },
-      { x: cx - 3.4, z: cz - 11.4, yaw: -0.2, name: 'shopkeeper_uncle' },
-      { x: cx + 4.8, z: cz - 10.6, yaw: 0.1, name: 'newari_musician' },
-      { x: cx + 12.8, z: cz - 6.7, yaw: -0.4, name: 'grandmother_red_sari' },
+      { x: cx - 15.2, z: cz - 6.6, yaw: 0.4, name: 'nepal_light_street_vendor', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx - 3.4, z: cz - 11.4, yaw: -0.2, name: 'nepal_light_shopkeeper', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx + 4.8, z: cz - 10.6, yaw: 0.1, name: 'nepal_light_university_student', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx + 12.8, z: cz - 6.7, yaw: -0.4, name: 'nepal_light_elderly_pedestrian', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
     ]
       .map((v) => ({ ...v, y: groundHeight(v.x, v.z) }))
       .filter((v) => !collides || !collides(v.x, v.z, 0.5)),
@@ -1811,18 +1814,20 @@ function DurbarPlazaLife({ center, collides }: { center: [number, number]; colli
   );
   const ambient = useMemo(
     () => [
-      { x: cx + 2.5, z: cz - 14.2, yaw: -0.3, name: 'buddhist_monk' },
-      { x: cx - 13.5, z: cz - 13.3, yaw: 0.6, name: 'grandmother_makasi' },
-      { x: cx + 7.8, z: cz - 14.6, yaw: -0.8, name: 'apron_porter' },
-      { x: cx - 1.2, z: cz - 6.2, yaw: 0.2, name: 'trekking_tourist' },
+      { x: cx + 2.5, z: cz - 14.2, yaw: -0.3, name: 'nepal_light_tourist', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx - 13.5, z: cz - 13.3, yaw: 0.6, name: 'nepal_light_elderly_pedestrian', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx + 7.8, z: cz - 14.6, yaw: -0.8, name: 'nepal_light_office_worker', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
+      { x: cx - 1.2, z: cz - 6.2, yaw: 0.2, name: 'nepal_light_university_student', fitSize: [0.58, 1.72, 0.58] as [number, number, number] },
     ]
       .map((v) => ({ ...v, y: groundHeight(v.x, v.z) }))
       .filter((v) => !collides || !collides(v.x, v.z, 0.5)),
     [cx, cz, collides],
   );
   const glbStalls: Record<number, string> = {
-    1: 'chiya_cart', 2: 'chiya_pasal', 3: 'newari_khaja_ghar',
-    5: 'momo_stall', 6: 'pottery_shop', 7: 'bakery',
+    0: 'nepal_light_tarkari_pasal', 1: 'nepal_light_chiya_pasal',
+    2: 'nepal_light_momo_restaurant', 3: 'nepal_light_kirana_pasal',
+    4: 'nepal_light_pharmacy', 5: 'nepal_light_hardware_shop',
+    6: 'nepal_light_mobile_shop', 7: 'nepal_light_bakery',
   };
   const shrineY = groundHeight(cx - 2, cz - 18);
   const plazaPieces = useMemo(
@@ -1842,10 +1847,10 @@ function DurbarPlazaLife({ center, collides }: { center: [number, number]; colli
   return (
     <group>
       {vendors.map((v, idx) => (
-        <YatraProp key={`v-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} />
+        <YatraProp key={`v-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} fitSize={v.fitSize} />
       ))}
       {ambient.map((v, idx) => (
-        <YatraProp key={`a-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} />
+        <YatraProp key={`a-${idx}`} name={v.name} x={v.x} y={v.y} z={v.z} yaw={v.yaw} fitSize={v.fitSize} />
       ))}
       {plazaPieces.map((p, idx) => (
         <YatraProp key={`p-${idx}`} name={p.name} x={p.x} y={p.y} z={p.z} yaw={p.yaw} scale={p.scale} />
@@ -2006,14 +2011,17 @@ function GrassCover({ roads, buildings, focus }: { roads: OSMWay[]; buildings: O
       return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)) > half;
     });
     const out: Array<{ x: number; z: number; size: number; tone: number; yaw: number }> = [];
-  // Low, natural shrub/weed tufts only near the fringes — replaces spiky upright triangles on bare plazas.
-  const spacing = LOW_POWER ? 9.5 : 7.2;
-    for (let gx = -radius; gx <= radius; gx += spacing) for (let gz = -radius; gz <= radius; gz += spacing) {
-      const key = (Math.round((focus.x + gx) * 4) * 73856093) ^ (Math.round((focus.z + gz) * 4) * 19349663);
+    const spacing = LOW_POWER ? 9.5 : 7.2;
+    const startX = Math.floor((focus.x - radius) / spacing);
+    const endX = Math.ceil((focus.x + radius) / spacing);
+    const startZ = Math.floor((focus.z - radius) / spacing);
+    const endZ = Math.ceil((focus.z + radius) / spacing);
+    for (let cellX = startX; cellX <= endX; cellX++) for (let cellZ = startZ; cellZ <= endZ; cellZ++) {
+      const key = (cellX * 73856093) ^ (cellZ * 19349663);
       const rand = (n: number) => { const v = Math.sin(key * 0.00017 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
       if (rand(1) < 0.72) continue;
-      const x = focus.x + gx + (rand(2) - 0.5) * spacing;
-      const z = focus.z + gz + (rand(3) - 0.5) * spacing;
+      const x = (cellX + 0.5) * spacing + (rand(2) - 0.5) * spacing;
+      const z = (cellZ + 0.5) * spacing + (rand(3) - 0.5) * spacing;
       if (Math.hypot(x - focus.x, z - focus.z) > radius || !clearOfRoad(x, z) || collidesWithBuildings(x, z, buildings, 1.3)) continue;
       const slope = Math.abs(groundHeight(x + 0.8, z) - groundHeight(x - 0.8, z)) + Math.abs(groundHeight(x, z + 0.8) - groundHeight(x, z - 0.8));
       if (slope > 0.9) continue;
@@ -2218,6 +2226,8 @@ function LandmarkMarker({ x, z, label }: { x: number; z: number; label: string }
 
 type LightingPreset = {
   sky: string;
+  skyZenith: string;
+  skyHorizon: string;
   fog: string;
   fogNear: number;
   fogFar: number;
@@ -2237,6 +2247,8 @@ type LightingPreset = {
 const LIGHTING: Record<TimeOfDay, LightingPreset> = {
   morning: {
     sky: '#7aa9d6',
+    skyZenith: '#77a9d8',
+    skyHorizon: '#f5d9bb',
     fog: '#c4d2de',
     fogNear: 260,
     fogFar: 1800,
@@ -2252,58 +2264,78 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     post: { bloomStrength: 0.07, bloomThreshold: 1.4, exposure: 1.0, contrast: 1.04, saturation: 1.03, sunGlow: 0.03, sunTint: '#fff2d8' },
   },
   golden: {
-    sky: '#85b0d8',
-    fog: '#c9cfd4',
-    fogNear: 240,
-    fogFar: 1700,
-    ambient: '#dce6f5',
-    ambientIntensity: 0.42,
-    hemiSky: '#9fc5ec',
-    hemiGround: '#625e57',
-    hemiIntensity: 0.72,
-    sun: '#ffe0ab',
-    sunIntensity: 3.35,
-    sunPos: [-160, 56, -72],
-    skyAtmosphere: { turbidity: 2.6, rayleigh: 1.0, mieCoefficient: 0.0024, mieDirectionalG: 0.78 },
-    post: { bloomStrength: 0.09, bloomThreshold: 1.36, exposure: 1.0, contrast: 1.04, saturation: 1.05, sunGlow: 0.04, sunTint: '#ffe0ad' },
+    sky: '#e9a49a',
+    skyZenith: '#c18eaa',
+    skyHorizon: '#ffd0a4',
+    fog: '#d7a19a',
+    fogNear: 230,
+    fogFar: 1550,
+    ambient: '#f0bba9',
+    ambientIntensity: 0.48,
+    hemiSky: '#ffd0b5',
+    hemiGround: '#66514a',
+    hemiIntensity: 0.78,
+    sun: '#ffb06e',
+    sunIntensity: 3.15,
+    sunPos: [72, 22, 112],
+    skyAtmosphere: { turbidity: 7.5, rayleigh: 2.1, mieCoefficient: 0.0075, mieDirectionalG: 0.88 },
+    post: { bloomStrength: 0.12, bloomThreshold: 1.26, exposure: 1.03, contrast: 1.05, saturation: 1.1, sunGlow: 0.09, sunTint: '#ffad7b' },
   },
   dusk: {
-    sky: '#182238',
-    fog: '#1f2b44',
-    fogNear: 130,
-    fogFar: 1150,
-    ambient: '#7e96cc',
-    ambientIntensity: 0.36,
-    hemiSky: '#5c74a8',
-    hemiGround: '#24202b',
-    hemiIntensity: 0.44,
-    sun: '#9fb4e8',
-    sunIntensity: 0.95,
-    sunPos: [-60, 90, 50],
-    post: { bloomStrength: 0.25, bloomThreshold: 0.95, exposure: 1.06, contrast: 1.1, saturation: 0.98, sunGlow: 0, sunTint: '#9fb4e8' },
+    sky: '#dd958f',
+    skyZenith: '#77738b',
+    skyHorizon: '#f6ac91',
+    fog: '#b67f7a',
+    fogNear: 175,
+    fogFar: 1350,
+    ambient: '#efb7a3',
+    ambientIntensity: 0.52,
+    hemiSky: '#ffc4a4',
+    hemiGround: '#493b37',
+    hemiIntensity: 0.68,
+    sun: '#ffac79',
+    sunIntensity: 2.45,
+    sunPos: [72, 18, 112],
+    skyAtmosphere: { turbidity: 8, rayleigh: 1.9, mieCoefficient: 0.0065, mieDirectionalG: 0.86 },
+    post: { bloomStrength: 0.15, bloomThreshold: 1.22, exposure: 1.04, contrast: 1.05, saturation: 1.1, sunGlow: 0.1, sunTint: '#ff9d78' },
   },
 };
 
 /** Atmospheric sky + player-following sun so shadows stay sharp anywhere in the valley. */
 function SceneLighting({
   preset,
-  dusk,
   follow,
 }: {
   preset: LightingPreset;
-  dusk: boolean;
   follow: React.MutableRefObject<{ x: number; z: number }>;
 }) {
   const sunRef = useRef<THREE.DirectionalLight>(null);
+  const skyRef = useRef<THREE.Mesh>(null);
+  const sunDiscRef = useRef<THREE.Group>(null);
   const target = useMemo(() => new THREE.Object3D(), []);
-  const skySun = useMemo(() => {
-    const v = new THREE.Vector3(...preset.sunPos).normalize().multiplyScalar(400000);
-    return v;
-  }, [preset.sunPos]);
+  const sunDirection = useMemo(() => new THREE.Vector3(...preset.sunPos).normalize(), [preset.sunPos]);
+  const skyGeometry = useMemo(() => {
+    const geometry = new THREE.SphereGeometry(1500, 64, 32);
+    const positions = geometry.getAttribute('position');
+    const colors = new Float32Array(positions.count * 3);
+    const zenith = new THREE.Color(preset.skyZenith);
+    const horizon = new THREE.Color(preset.skyHorizon);
+    for (let i = 0; i < positions.count; i++) {
+      const height = THREE.MathUtils.clamp((positions.getY(i) / 1500 + 0.08) / 0.58, 0, 1);
+      const mix = height * height * (3 - 2 * height);
+      const color = horizon.clone().lerp(zenith, mix);
+      colors[i * 3] = color.r;
+      colors[i * 3 + 1] = color.g;
+      colors[i * 3 + 2] = color.b;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geometry;
+  }, [preset.skyHorizon, preset.skyZenith]);
 
   useEffect(() => {
     if (sunRef.current) sunRef.current.target = target;
   }, [target]);
+  useEffect(() => () => skyGeometry.dispose(), [skyGeometry]);
 
   useFrame(() => {
     if (!sunRef.current) return;
@@ -2312,6 +2344,8 @@ function SceneLighting({
     sunRef.current.position.set(p.x + preset.sunPos[0], ground + preset.sunPos[1], p.z + preset.sunPos[2]);
     target.position.set(p.x, ground, p.z);
     target.updateMatrixWorld();
+    skyRef.current?.position.set(p.x, ground, p.z);
+    sunDiscRef.current?.position.set(p.x + sunDirection.x * 700, ground + sunDirection.y * 700, p.z + sunDirection.z * 700);
   });
 
   return (
@@ -2334,18 +2368,19 @@ function SceneLighting({
         shadow-normalBias={0.025}
       />
       <primitive object={target} />
-      {dusk ? (
-        <Stars radius={900} depth={60} count={1800} factor={3.2} saturation={0.25} fade speed={0.4} />
-      ) : (
-        <Sky
-          distance={1200}
-          sunPosition={skySun}
-          turbidity={preset.skyAtmosphere?.turbidity ?? 6}
-          rayleigh={preset.skyAtmosphere?.rayleigh ?? 1.5}
-          mieCoefficient={preset.skyAtmosphere?.mieCoefficient ?? 0.005}
-          mieDirectionalG={preset.skyAtmosphere?.mieDirectionalG ?? 0.8}
-        />
-      )}
+      <mesh ref={skyRef} geometry={skyGeometry} renderOrder={-1000} frustumCulled={false}>
+        <meshBasicMaterial vertexColors side={THREE.BackSide} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <group ref={sunDiscRef}>
+        <mesh>
+          <sphereGeometry args={[40, 16, 12]} />
+          <meshBasicMaterial color={preset.sun} transparent opacity={0.14} depthWrite={false} toneMapped={false} />
+        </mesh>
+        <mesh>
+          <sphereGeometry args={[5, 16, 12]} />
+          <meshBasicMaterial color="#fff0d4" toneMapped={false} />
+        </mesh>
+      </group>
     </>
   );
 }
@@ -2564,18 +2599,23 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
     [spatialIndex, chunkFocus, roads],
   );
-  // Choose detailed replacement buildings by stable OSM ID, not proximity, so
-  // an individual building never changes appearance as the player approaches.
   const heroBuildings = useMemo(() => {
     return renderBuildings
-      .filter((building) => {
-        const type = building.tags?.building ?? '';
-        const suitable = /^(yes|house|residential|detached|terrace|semidetached_house|apartments)$/i.test(type);
-        return suitable && !building.tags?.shop && !isReligious(building.tags ?? {})
-          && heroHouseEligible(building) && footprintAwayFromRoads(building, roads)
-          && Math.abs(building.id) % 59 === 0;
-      });
-  }, [renderBuildings, roads]);
+      .map((way) => ({ way, facade: facadeOf(way) }))
+      .filter(({ way, facade }) => {
+        const type = way.tags?.building ?? '';
+        const suitable = Boolean(type || way.tags?.shop);
+        return suitable && !isReligious(way.tags ?? {}) && facade !== null
+          && heroHouseEligible(way) && Math.hypot(facade.cx - chunkFocus.x, facade.cz - chunkFocus.z) < (LOW_POWER ? 110 : 130);
+      })
+      .sort((a, b) => {
+        const roadSafeOrder = Number(footprintAwayFromRoads(b.way, roads)) - Number(footprintAwayFromRoads(a.way, roads));
+        if (roadSafeOrder) return roadSafeOrder;
+        return heroBuildingRank(a.way.id) - heroBuildingRank(b.way.id);
+      })
+      .slice(0, LOW_POWER ? 18 : 32)
+      .map(({ way }) => way);
+  }, [renderBuildings, roads, chunkFocus]);
   const heroBuildingIds = useMemo(() => new Set(heroBuildings.map((building) => building.id)), [heroBuildings]);
   const facadeBuildings = useMemo(
     () => detailedBuildings.filter((building) => !heroBuildingIds.has(building.id)),
@@ -3160,7 +3200,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         view.set(p.x + fwdX * 0.35, groundY + 1.62 + shake, p.z + fwdZ * 0.35);
         look.set(p.x + fwdX * 28, groundY + 1.35 + shake, p.z + fwdZ * 28);
       } else {
-        view.set(p.x - fwdX * 15, groundY + 7.2 + shake, p.z - fwdZ * 15);
+        view.set(p.x - fwdX * 10, groundY + 4.1 + shake, p.z - fwdZ * 10);
         look.set(p.x + fwdX * 12, groundY + 1.45, p.z + fwdZ * 12);
       }
 
@@ -3270,12 +3310,12 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     envScene.add(sky);
 
     const groundGeo = new THREE.SphereGeometry(42, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
-    const groundMat = new THREE.MeshBasicMaterial({ color: dusk ? '#1c2230' : '#8d806c', side: THREE.BackSide });
+    const groundMat = new THREE.MeshBasicMaterial({ color: dusk ? '#493936' : '#8d806c', side: THREE.BackSide });
     envScene.add(new THREE.Mesh(groundGeo, groundMat));
 
     const envTarget = pmrem.fromScene(envScene, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = dusk ? 0.42 : 0.8;
+    scene.environmentIntensity = dusk ? 0.58 : 0.8;
     return () => {
       if (scene.environment === envTarget.texture) scene.environment = null;
       envTarget.dispose();
@@ -3291,7 +3331,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     <>
       <color attach="background" args={[effectiveLights.sky]} />
       <fogExp2 attach="fog" args={[effectiveLights.fog, fogDensity]} />
-      <SceneLighting preset={effectiveLights} dusk={dusk} follow={onFoot ? footPos : position} />
+      <SceneLighting preset={effectiveLights} follow={onFoot ? footPos : position} />
       <RainSystem weather={weather} anchorRef={onFoot ? footPos : position} lowPower={LOW_POWER} />
       {photoMode && (
         <OrbitControls
@@ -3326,7 +3366,13 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
           <Building key={way.id} way={way} terrain={terrain} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
         ))}
       </group>
-      {heroBuildings.map((way) => <KathmanduBuildingAsset key={way.id} way={way} />)}
+      {heroBuildings.map((way) => (
+        <KathmanduBuildingAsset
+          key={way.id}
+          way={way}
+          fallback={<Building way={way} terrain={terrain} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />}
+        />
+      ))}
       {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 55)} />}
       <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} />
       <StreetTrees roads={roads} nearbyBuildings={treeBuildings} />

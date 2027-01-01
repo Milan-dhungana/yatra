@@ -364,3 +364,112 @@
   .yp-cols-4{grid-template-columns:repeat(2,1fr)}
   .yp-kpi-grid{grid-template-columns:repeat(2,1fr)}
 }
+
+.ride-setup-overlay{
+  position:fixed;inset:0;z-index:200;display:grid;place-items:center;
+  padding:clamp(12px,3vw,34px);background:rgba(7,8,9,.88);backdrop-filter:blur(8px);
+  color:#f5f2ee;
+}
+.ride-setup-panel{
+  width:min(1120px,100%);max-height:calc(100dvh - 28px);overflow:auto;
+  padding:clamp(20px,3vw,36px);background:#171819;border:1px solid #363536;
+  box-shadow:0 28px 100px rgba(0,0,0,.52);font-family:Inter,Arial,sans-serif;
+}
+.ride-setup-header{display:flex;align-items:center;gap:22px;border-bottom:1px solid #343333;padding-bottom:18px}
+.ride-setup-brand{display:flex;align-items:center;gap:10px;font:700 14px/1 'Inter',Arial,sans-serif;letter-spacing:.13em}
+.ride-setup-brand>span:last-child{display:grid;gap:5px}
+.ride-setup-brand small{color:#9e9995;font-size:8px;letter-spacing:.15em}
+.ride-setup-mark{display:grid;place-items:center;width:34px;height:34px;border:1px solid #bd3b2d;color:#dc4939;font:20px/1 Georgia,serif}
+.ride-setup-header-note{margin-left:auto;color:#8f8b88;font-size:9px;letter-spacing:.18em}
+.ride-setup-exit{padding:8px 13px;border:1px solid #4a4644;background:transparent;color:#dfd9d4;font:600 11px/1 'Inter',Arial,sans-serif;cursor:pointer}
+.ride-setup-exit:hover{border-color:#d94a3b;color:white}
+.ride-setup-intro{padding:20px 0 16px}
+.ride-setup-progress{display:flex;align-items:center;gap:5px;margin-bottom:12px}
+.ride-setup-progress>span{width:24px;height:3px;background:#494644}
+.ride-setup-progress>span.active{background:#d94838}
+.ride-setup-progress small{margin-left:7px;color:#a49c97;font-size:9px;letter-spacing:.12em}
+.ride-setup-intro h1{margin:0;color:#f5f1ed;font:400 clamp(27px,4vw,38px)/1.15 'Marcellus',Georgia,serif;letter-spacing:-.02em}
+.ride-setup-intro p{margin:7px 0 0;color:#aaa39e;font-size:12px;line-height:1.55}
+.ride-setup-section-heading{display:flex;align-items:flex-start;gap:11px;margin:0 0 12px}
+.ride-setup-section-heading>span{padding-top:2px;color:#d64a3b;font:11px/1.2 'Inter',Arial,sans-serif;letter-spacing:.06em}
+.ride-setup-section-heading h2{margin:0;color:#f0ece8;font:400 16px/1.2 'Marcellus',Georgia,serif}
+.ride-setup-section-heading p{margin:4px 0 0;color:#928d89;font-size:10px}
+.ride-setup-section-heading.compact{margin-bottom:8px}
+.ride-setup-section-heading.compact h2{font-size:13px}
+.ride-setup-city-section{margin-bottom:20px}
+.ride-setup-city-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ride-setup-city,.ride-setup-rider,.ride-setup-bike{
+  position:relative;min-width:0;border:1px solid #393635;background:#202021;color:#eee9e4;
+  text-align:left;cursor:pointer;transition:border-color .16s,background .16s,transform .16s;
+}
+.ride-setup-city:hover,.ride-setup-rider:hover,.ride-setup-bike:hover{border-color:#8e4a40;transform:translateY(-1px)}
+.ride-setup-city.active,.ride-setup-rider.active,.ride-setup-bike.active{border-color:#d64a3b;background:#282021;box-shadow:inset 0 0 0 1px rgba(214,74,59,.18)}
+.ride-setup-city{display:flex;align-items:center;gap:13px;min-height:67px;padding:12px 15px}
+.ride-setup-city-code{display:grid;place-items:center;width:42px;height:42px;background:#292525;color:#d75344;font:700 11px/1 'Inter',Arial,sans-serif;letter-spacing:.07em}
+.ride-setup-city-copy{display:grid;gap:5px}
+.ride-setup-city-copy b{font:400 16px/1.1 'Marcellus',Georgia,serif}
+.ride-setup-city-copy small{color:#aaa29c;font-size:10px}
+.ride-setup-check{position:absolute;top:10px;right:11px;display:grid;place-items:center;width:17px;height:17px;border:1px solid #635d59;border-radius:50%;color:transparent;font-size:10px}
+.active>.ride-setup-check{border-color:#db4d3e;background:#db4d3e;color:white}
+.ride-setup-columns{display:grid;grid-template-columns:minmax(250px,.78fr) minmax(0,1.22fr);gap:24px}
+.ride-setup-columns.first-step{grid-template-columns:minmax(0,1fr)}
+.ride-setup-rider-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ride-setup-rider{overflow:hidden;padding:0}
+.ride-setup-portrait{position:relative;display:block;height:152px;overflow:hidden;background:linear-gradient(145deg,#44443d,#242422)}
+.ride-setup-portrait.she{background:linear-gradient(145deg,#6a3b35,#292020)}
+.ride-setup-portrait::before{position:absolute;inset:0;content:"";background:linear-gradient(180deg,transparent 45%,rgba(0,0,0,.23))}
+.ride-setup-portrait i{position:absolute;z-index:1;top:27px;left:calc(50% - 23px);width:46px;height:52px;border-radius:47% 47% 43% 43%;background:#c9b9a7;box-shadow:inset -7px -4px 0 rgba(30,27,25,.16)}
+.ride-setup-portrait.she i{background:#d9b7a3}
+.ride-setup-portrait b{position:absolute;bottom:-50px;left:calc(50% - 73px);width:146px;height:130px;border-radius:48% 48% 0 0;background:#55594b}
+.ride-setup-portrait.she b{background:#843d35}
+.ride-setup-portrait.she b::after{position:absolute;top:30px;left:5px;width:26px;height:88px;border-radius:20px;background:#1f1b1b;content:""}
+.ride-setup-rider-name{display:block;padding:11px 12px 12px;font:400 13px/1 'Marcellus',Georgia,serif}
+.ride-setup-rider .ride-setup-check{top:9px;right:9px;background:rgba(15,15,15,.58)}
+.ride-setup-rider.active .ride-setup-check{background:#db4d3e}
+.ride-setup-bike-preview{height:185px;overflow:hidden;background:radial-gradient(ellipse at 50% 68%,#393231 0,#252323 47%,#202021 78%);border:1px solid #393635}
+.ride-setup-bike-preview canvas{width:100%;height:100%}
+.ride-setup-bike-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:9px}
+.ride-setup-bike{display:grid;gap:7px;padding:6px 6px 9px;text-align:center;font-size:10px}
+.ride-setup-bike-art{display:grid;place-items:center;height:54px;overflow:hidden}
+.ride-setup-bike-art svg{width:78px;max-width:95%;fill:none;stroke:#f2e7d5;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
+.ride-setup-bike .ride-setup-check{top:5px;right:5px;width:14px;height:14px;font-size:8px}
+.ride-setup-bike.active .ride-setup-check{background:#db4d3e}
+.ride-setup-time{margin-top:15px}
+.ride-setup-time-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.ride-setup-time-options button,.ride-setup-camera-options button{
+  display:flex;align-items:center;justify-content:center;gap:7px;min-height:35px;padding:6px;
+  border:1px solid #393635;background:#202021;color:#cfc8c2;font:500 10px/1.2 'Inter',Arial,sans-serif;cursor:pointer
+}
+.ride-setup-time-options button.active,.ride-setup-camera-options button.active{border-color:#d64a3b;background:#2c2221;color:white}
+.ride-setup-time-options i{width:10px;height:10px;border-radius:50%;background:#e3ba70}
+.ride-setup-time-options i.golden{background:#df8954}
+.ride-setup-time-options i.dusk{background:#8797ba}
+.ride-setup-camera{margin-top:17px}
+.ride-setup-camera-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.ride-setup-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:22px;padding-top:16px;border-top:1px solid #343333}
+.ride-setup-footer>span{color:#9b9590;font-size:10px}
+.ride-setup-next{display:flex;align-items:center;justify-content:center;gap:20px;min-width:132px;padding:12px 16px;border:0;background:#c83c2e;color:#fff;font:600 12px/1 'Inter',Arial,sans-serif;cursor:pointer;transition:background .16s}
+.ride-setup-next:hover:not(:disabled){background:#e34c3d}
+.ride-setup-next:disabled{background:#57403d;color:#b5a7a2;cursor:wait}
+.ride-setup-next b{font-size:15px;font-weight:400}
+@media(max-width:700px){
+  .ride-setup-overlay{padding:8px}
+  .ride-setup-panel{max-height:calc(100dvh - 16px);padding:19px 16px}
+  .ride-setup-header{gap:12px}
+  .ride-setup-header-note{font-size:8px;letter-spacing:.1em}
+  .ride-setup-columns{grid-template-columns:1fr;gap:19px}
+  .ride-setup-bike-preview{height:160px}
+}
+@media(max-width:420px){
+  .ride-setup-header-note{display:none}
+  .ride-setup-city{gap:9px;padding:10px}
+  .ride-setup-city-code{width:34px;height:34px;font-size:9px}
+  .ride-setup-city-copy b{font-size:14px}
+  .ride-setup-portrait{height:123px}
+  .ride-setup-bike-grid{gap:5px}
+  .ride-setup-bike{padding:5px 3px 8px;font-size:9px}
+  .ride-setup-bike-art{height:43px}
+  .ride-setup-bike-art svg{width:64px}
+  .ride-setup-footer>span{max-width:50%;line-height:1.4}
+  .ride-setup-next{min-width:112px}
+}

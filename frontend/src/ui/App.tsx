@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Canvas } from '@react-three/fiber';
 import { gameEvents, setVirtual, installInput, useGame, type PhotoFilter, type RiderStyle, type TimeOfDay, type Weather } from '../game/state';
 import { CITIES, getCity, getCityLocations, getLocation, LOCATIONS } from '../game/locations';
 import MapExperience from '../game/MapExperience';
-import { engineSoundStart, setEngineMuted } from '../game/engineSound';
+import BikeModel from '../game/BikeModel';
+import { engineSoundSpeakDialogue, engineSoundStart, setEngineMuted } from '../game/engineSound';
 import type { BikeVariant } from '../game/yatraAssets';
 
 const WorldMapPanel = lazy(() => import('./WorldMapPanel'));
@@ -66,8 +68,21 @@ function Speedometer({ speed, odometerKm, compact = false }: { speed: number; od
   </div>;
 }
 
+function SetupBikePreview({ variant }: { variant: BikeVariant }) {
+  return (
+    <div className="ride-setup-bike-preview" aria-hidden="true">
+      <Canvas dpr={[1, 1.35]} camera={{ position: [2.5, 1.65, 2.7], fov: 34 }} gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }}>
+        <ambientLight intensity={1.25} />
+        <directionalLight position={[-2, 5, 4]} intensity={3.3} />
+        <Suspense fallback={null}><BikeModel includeRider={false} variant={variant} /></Suspense>
+      </Canvas>
+    </div>
+  );
+}
+
 export default function App() {
   const [started, setStarted] = useState(true);
+  const [setupStep, setSetupStep] = useState<0 | 1 | null>(0);
   const [mapReady, setMapReady] = useState(false);
   const camera = useGame((s) => s.camera);
   const riderStyle = useGame((s) => s.riderStyle);
@@ -126,12 +141,16 @@ export default function App() {
   const setDestination = useGame((s) => s.setDestination);
   const setCity = useGame((s) => s.setCity);
   const setPaused = useGame((s) => s.setPaused);
+  const dialogueText = dialogue ? dialogue.lines[dialogue.line] : undefined;
 
   useEffect(() => {
     if (!discoveryToast) return;
     const t = window.setTimeout(() => clearDiscoveryToast(), 4200);
     return () => window.clearTimeout(t);
   }, [discoveryToast, clearDiscoveryToast]);
+  useEffect(() => {
+    if (dialogueText) engineSoundSpeakDialogue(dialogueText);
+  }, [dialogueText]);
 
   const cameraLabel = camera === 'follow' ? 'Chase' : camera === 'first' ? '1st-Person' : 'Cockpit';
   const photoFilterCss: Record<PhotoFilter, string> = {
@@ -154,7 +173,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-      if (event.key.toLowerCase() !== 'm' || !immersiveRide) return;
+      if (event.key.toLowerCase() !== 'm' || !immersiveRide || setupStep !== null) return;
       setMapOpen((open) => {
         setPaused(!open);
         return !open;
@@ -162,18 +181,21 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [immersiveRide, setPaused]);
+  }, [immersiveRide, setPaused, setupStep]);
 
   useEffect(() => {
     if (!paused) setPauseTab('main');
   }, [paused]);
+  useEffect(() => {
+    if (setupStep !== null) setPaused(true);
+  }, [setupStep, setPaused]);
 
   const totalPlaces = LOCATIONS.filter((l) => l.city === cityId).length;
   const discoveredInCity = LOCATIONS.filter((l) => l.city === cityId && discoveredLandmarks.includes(l.id));
   const bikeChoices: { id: BikeVariant; label: string; tag?: string; tone: string }[] = [
     { id: 'classic', label: 'Classic', tone: 'linear-gradient(145deg,#5a4636,#271f18)' },
-    { id: 'red', label: 'Red', tag: 'New', tone: 'linear-gradient(145deg,#7e2d24,#2e1613)' },
-    { id: 'ridehail', label: 'Ridehail', tag: 'New', tone: 'linear-gradient(145deg,#2e5847,#172822)' },
+    { id: 'red', label: 'Himal', tone: 'linear-gradient(145deg,#7e2d24,#2e1613)' },
+    { id: 'ridehail', label: 'Dhaka', tone: 'linear-gradient(145deg,#2e5847,#172822)' },
     { id: 'scooter', label: 'Scooter', tone: 'linear-gradient(145deg,#566473,#232b34)' },
   ];
 
@@ -182,12 +204,109 @@ export default function App() {
     engineSoundStart();
     setPaused(false);
     setStarted(true);
+    setSetupStep(null);
   };
 
   const selectTime = (value: TimeOfDay) => setTimeOfDay(value);
+  const selectSetupCity = (value: (typeof CITIES)[number]['id']) => {
+    if (value !== cityId) setMapReady(false);
+    setCity(value);
+  };
 
   return <main className={isKathmanduWorld ? 'experience basantapur-mode' : 'experience'} style={photoMode && photoFilter !== 'none' ? { filter: photoFilterCss[photoFilter] } : undefined}>
     <MapExperience started={started} cityId={cityId} destinationId={destinationId} onMapReady={onMapReady} />
+
+    {setupStep !== null && (
+      <div className="ride-setup-overlay">
+        <section className="ride-setup-panel" role="dialog" aria-modal="true" aria-labelledby="ride-setup-title">
+          <header className="ride-setup-header">
+            <div className="ride-setup-brand"><span className="ride-setup-mark" lang="ne">य</span><span>YATRA<small>NEPAL · {city.name.toUpperCase()}</small></span></div>
+            <div className="ride-setup-header-note">{setupStep === 0 ? 'MAKE THIS RIDE YOURS' : 'ONE LAST THING BEFORE YOU GO'}</div>
+            <button className="ride-setup-exit" onClick={() => { setSetupStep(null); setPaused(false); }}>Exit</button>
+          </header>
+          <div className="ride-setup-intro">
+            <div className="ride-setup-progress" aria-label={`Setup step ${setupStep + 1} of 2`}>
+              <span className="active" /><span className={setupStep === 1 ? 'active' : ''} />
+              <small>STEP {setupStep + 1} / 2</small>
+            </div>
+            <h1 id="ride-setup-title">{setupStep === 0 ? 'Where will you ride?' : 'Choose your ride'}</h1>
+            <p>{setupStep === 0 ? 'Pick a city and the rider who will take you through it.' : 'Set your motorcycle, the view, and the light.'}</p>
+          </div>
+
+          <div className="ride-setup-city-section">
+            <div className="ride-setup-section-heading"><span>01</span><div><h2>Choose your city</h2><p>Two places to begin your journey</p></div></div>
+            <div className="ride-setup-city-grid" role="group" aria-label="Choose a city">
+              {CITIES.map((item) => (
+                <button key={item.id} className={cityId === item.id ? 'ride-setup-city active' : 'ride-setup-city'} aria-pressed={cityId === item.id} onClick={() => selectSetupCity(item.id)}>
+                  <span className="ride-setup-city-code">{item.id === 'kathmandu' ? 'KTM' : 'PKR'}</span>
+                  <span className="ride-setup-city-copy"><b>{item.name}</b><small>{item.region}</small></span>
+                  <span className="ride-setup-check" aria-hidden="true">✓</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={setupStep === 0 ? 'ride-setup-columns first-step' : 'ride-setup-columns'}>
+            <section className="ride-setup-rider-section">
+              <div className="ride-setup-section-heading"><span>02</span><div><h2>Who is riding?</h2><p>Choose your rider</p></div></div>
+              <div className="ride-setup-rider-grid" role="group" aria-label="Choose a rider">
+                {([
+                  { id: 'he' as RiderStyle, label: 'He rides', portrait: 'he' },
+                  { id: 'she' as RiderStyle, label: 'She rides', portrait: 'she' },
+                ]).map((rider) => (
+                  <button key={rider.id} className={riderStyle === rider.id ? 'ride-setup-rider active' : 'ride-setup-rider'} aria-pressed={riderStyle === rider.id} onClick={() => setRiderStyle(rider.id)}>
+                    <span className={`ride-setup-portrait ${rider.portrait}`} aria-hidden="true"><i /><b /></span>
+                    <span className="ride-setup-rider-name">{rider.label}</span>
+                    <span className="ride-setup-check" aria-hidden="true">✓</span>
+                  </button>
+                ))}
+              </div>
+              {setupStep === 1 && (
+                <div className="ride-setup-camera">
+                  <div className="ride-setup-section-heading compact"><span>03</span><div><h2>Riding view</h2></div></div>
+                  <div className="ride-setup-camera-options" role="group" aria-label="Choose camera view">
+                    <button className={camera === 'first' ? 'active' : ''} aria-pressed={camera === 'first'} onClick={() => setCamera('first')}>Rider’s eyes</button>
+                    <button className={camera === 'follow' ? 'active' : ''} aria-pressed={camera === 'follow'} onClick={() => setCamera('follow')}>Behind the bike</button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {setupStep === 1 && (
+              <section className="ride-setup-bike-section">
+                <div className="ride-setup-section-heading"><span>04</span><div><h2>Choose your motorcycle</h2><p>{bikeChoices.find((choice) => choice.id === bikeVariant)?.label ?? 'Classic'}</p></div></div>
+                <SetupBikePreview variant={bikeVariant} />
+                <div className="ride-setup-bike-grid" role="group" aria-label="Choose a motorcycle">
+                  {bikeChoices.map((choice) => (
+                    <button key={choice.id} className={bikeVariant === choice.id ? 'ride-setup-bike active' : 'ride-setup-bike'} aria-pressed={bikeVariant === choice.id} onClick={() => setBikeVariant(choice.id)}>
+                      <span className="ride-setup-bike-art" style={{ background: choice.tone }} aria-hidden="true">
+                        <svg viewBox="0 0 100 66"><circle cx="25" cy="48" r="11" /><circle cx="77" cy="48" r="11" /><path d="m25 47 12-10 9 3 6-12h11l10 12 7 7M37 37l-4-10h9l5 8m12-7h7m-23 19 8-10h12l6 10m-21-9 10 5h10m-2-7h10" /></svg>
+                      </span>
+                      <span>{choice.label}</span><span className="ride-setup-check" aria-hidden="true">✓</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="ride-setup-time">
+                  <div className="ride-setup-section-heading compact"><span>05</span><div><h2>Time of day</h2></div></div>
+                  <div className="ride-setup-time-options" role="group" aria-label="Choose time of day">
+                    <button className={timeOfDay === 'morning' ? 'active' : ''} aria-pressed={timeOfDay === 'morning'} onClick={() => selectTime('morning')}><i className="morning" />Morning</button>
+                    <button className={timeOfDay === 'golden' ? 'active' : ''} aria-pressed={timeOfDay === 'golden'} onClick={() => selectTime('golden')}><i className="golden" />Golden hour</button>
+                    <button className={timeOfDay === 'dusk' ? 'active' : ''} aria-pressed={timeOfDay === 'dusk'} onClick={() => selectTime('dusk')}><i className="dusk" />Dusk</button>
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+
+          <footer className="ride-setup-footer">
+            <span>{setupStep === 0 ? 'Your city and rider can be changed later.' : mapReady ? 'The streets are ready.' : 'Preparing the streets…'}</span>
+            <button className="ride-setup-next" disabled={setupStep === 1 && !mapReady} onClick={() => setupStep === 0 ? setSetupStep(1) : kickStart()}>
+              {setupStep === 0 ? 'Next' : mapReady ? 'Kick-start' : 'Loading…'} <b aria-hidden="true">→</b>
+            </button>
+          </footer>
+        </section>
+      </div>
+    )}
 
     {!started ? <>
       <div className="launch-vignette" />
@@ -259,8 +378,8 @@ export default function App() {
             <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>BIKE</span>
               <select className="game-action" value={bikeVariant} onChange={(e) => setBikeVariant(e.target.value as BikeVariant)}>
                 <option value="classic">Classic</option>
-                <option value="red">Red Bike</option>
-                <option value="ridehail">Ridehail</option>
+                <option value="red">Himal</option>
+                <option value="ridehail">Dhaka</option>
                 <option value="scooter">Scooter</option>
               </select>
             </label>
@@ -423,7 +542,7 @@ export default function App() {
         <div className="steer-controls"><ControlButton label="Steer left" action="left">‹</ControlButton><ControlButton label="Steer right" action="right">›</ControlButton></div>
         <div className="drive-controls"><ControlButton label="Brake" action="brake">−</ControlButton><ControlButton label="Boost" action="boost">⇧</ControlButton><ControlButton label="Wheelie" action="wheelie">↑</ControlButton><ControlButton label="Throttle" action="forward">＋</ControlButton></div>
       </div>}
-      {paused && (
+      {paused && setupStep === null && (
         <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game paused" onClick={() => setPaused(false)}>
           <div className="yatra-pause-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="yp-head">

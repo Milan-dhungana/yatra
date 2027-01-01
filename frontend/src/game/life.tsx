@@ -481,6 +481,12 @@ export default function Life({
   collides?: (x: number, z: number, r: number) => boolean;
   lowPower?: boolean;
 }) {
+  const glbVehicleIndices = useMemo(
+    () => lowPower ? [0, 1, 2, 11, 12] : Array.from({ length: MAX_GLB_VEHICLES }, (_, index) => index),
+    [lowPower],
+  );
+  const glbVehicleSet = useMemo(() => new Set(glbVehicleIndices), [glbVehicleIndices]);
+  const glbWalkerLimit = lowPower ? 3 : MAX_GLB_WALKERS;
   const { motorPaths, walkPaths, intersections } = useMemo(() => {
     const motor: Path[] = [];
     const walk: Path[] = [];
@@ -1029,7 +1035,7 @@ export default function Life({
     });
     const slots = walkerSlotMap.current;
     const occupants = new Set<number>();
-    for (let s = 0; s < MAX_GLB_WALKERS; s++) {
+    for (let s = 0; s < glbWalkerLimit; s++) {
       const wi = slots[s];
       if (wi !== null && walkerNearby[wi] < GLB_WALKER_RADIUS + 10) occupants.add(wi);
       else if (wi !== null) {
@@ -1039,17 +1045,15 @@ export default function Life({
         walkerGlbPoses[s].current.blend = 0;
       }
     }
-    if (!lowPower) {
-      const waiting = walkerNearby
-        .map((d, wi) => ({ d, wi }))
-        .filter(({ d, wi }) => d < GLB_WALKER_RADIUS && !occupants.has(wi))
-        .sort((a, b) => a.d - b.d);
-      let c = 0;
-      for (let s = 0; s < MAX_GLB_WALKERS && c < waiting.length; s++) {
-        if (slots[s] === null) {
-          slots[s] = waiting[c++].wi;
-          occupants.add(slots[s]!);
-        }
+    const waiting = walkerNearby
+      .map((d, wi) => ({ d, wi }))
+      .filter(({ d, wi }) => d < GLB_WALKER_RADIUS && !occupants.has(wi))
+      .sort((a, b) => a.d - b.d);
+    let c = 0;
+    for (let s = 0; s < glbWalkerLimit && c < waiting.length; s++) {
+      if (slots[s] === null) {
+        slots[s] = waiting[c++].wi;
+        occupants.add(slots[s]!);
       }
     }
     const walkerSlotFor = new Map<number, number>();
@@ -1130,7 +1134,7 @@ export default function Life({
       if (distFade > 0.35) { lifeRef.current.walkers[i].x = wx; lifeRef.current.walkers[i].z = wz; }
       else { lifeRef.current.walkers[i].x = 1e9; lifeRef.current.walkers[i].z = 1e9; }
 
-      const glbWanted = !lowPower && slotIdx !== undefined && walkerGlbLoaded[slotIdx].current && playerDistance < GLB_WALKER_RADIUS;
+      const glbWanted = slotIdx !== undefined && slotIdx < glbWalkerLimit && walkerGlbLoaded[slotIdx].current && playerDistance < GLB_WALKER_RADIUS;
       if (pose) {
         pose.blend = THREE.MathUtils.damp(pose.blend, glbWanted ? 1 : 0, 8, dt);
         pose.active = true;
@@ -1366,7 +1370,7 @@ export default function Life({
       if (distFade > 0.35) { lifeRef.current.traffic[i].x = x; lifeRef.current.traffic[i].z = z; }
       else { lifeRef.current.traffic[i].x = 1e9; lifeRef.current.traffic[i].z = 1e9; }
 
-      const useGlb = !lowPower && i < MAX_GLB_VEHICLES && vehicleGlbLoaded[i].current && toPlayer < GLB_VEHICLE_RADIUS;
+      const useGlb = glbVehicleSet.has(i) && vehicleGlbLoaded[i].current && toPlayer < GLB_VEHICLE_RADIUS;
       pose.blend = THREE.MathUtils.damp(pose.blend, useGlb ? 1 : 0, 8, dt);
       pose.active = true;
       pose.fade = distFade * pose.blend;
@@ -1841,13 +1845,20 @@ export default function Life({
           </div>
         </Html>
       )}
-      {!lowPower && vehicles.slice(0, MAX_GLB_VEHICLES).map((v, i) => {
+      {glbVehicleIndices.map((i) => {
+        const v = vehicles[i];
+        if (!v) return null;
         const pool = TRAFFIC_GLB_VARIANTS[v.type];
         if (!pool || pool.length === 0) return null;
-        const glbName = pool[i % pool.length];
+        const lowPowerModel: Record<number, string> = {
+          3: 'nepal_light_taxi_hatchback',
+          5: 'nepal_light_microbus',
+          6: 'nepal_light_local_bus',
+        };
+        const glbName = lowPower ? lowPowerModel[v.type] ?? pool[i % pool.length] : pool[i % pool.length];
         return <GlbVehicleSlot key={`glbv-${i}`} name={glbName} poseRef={vehicleGlbPoses[i]} loadedRef={vehicleGlbLoaded[i]} />;
       })}
-      {!lowPower && walkers.slice(0, MAX_GLB_WALKERS).map((_, i) => (
+      {walkers.slice(0, glbWalkerLimit).map((_, i) => (
         <GlbActorSlot
           key={`glbw-${i}`}
           name={PEDESTRIAN_GLB_VARIANTS[i % PEDESTRIAN_GLB_VARIANTS.length]}

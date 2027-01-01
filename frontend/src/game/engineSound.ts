@@ -25,8 +25,58 @@ let nextHorn = 6;
 let nextBell = 12;
 let nextDog = 4;
 let nextBird = 1;
+let nextCrowdTalk = 7;
+let activeSpeech: SpeechSynthesisUtterance | null = null;
+let activeSpeechKind: 'ambient' | 'dialogue' | null = null;
 
 type Point = { x: number; z: number };
+const CROWD_BARKS = [
+  'Namaste! Fresh momo and hot chiya!',
+  'Come have a look, dai! Handmade souvenirs!',
+  'Taxi, taxi! Going around Durbar Square?',
+  'Fresh vegetables, just brought in today!',
+  'Welcome to Basantapur! Take your time.',
+];
+
+function speakLine(text: string, kind: 'ambient' | 'dialogue', volume: number) {
+  if (muted || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return false;
+  const synth = window.speechSynthesis;
+  if (kind === 'dialogue' && activeSpeechKind === 'ambient') {
+    synth.cancel();
+    activeSpeech = null;
+    activeSpeechKind = null;
+  }
+  if (activeSpeechKind !== null) return false;
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voices = synth.getVoices();
+  utterance.voice =
+    voices.find((voice) => /^(en-NP|en-IN)/i.test(voice.lang)) ??
+    voices.find((voice) => /^(en-GB|en-US)/i.test(voice.lang)) ??
+    null;
+  utterance.lang = utterance.voice?.lang ?? 'en-IN';
+  utterance.rate = kind === 'ambient' ? 0.94 : 0.98;
+  utterance.pitch = kind === 'ambient' ? 0.92 : 1;
+  utterance.volume = Math.max(0, Math.min(1, volume));
+  activeSpeech = utterance;
+  activeSpeechKind = kind;
+  const clearSpeech = () => {
+    if (activeSpeech !== utterance) return;
+    activeSpeech = null;
+    activeSpeechKind = null;
+  };
+  utterance.onend = clearSpeech;
+  utterance.onerror = clearSpeech;
+  synth.speak(utterance);
+  return true;
+}
+
+function stopAmbientSpeech() {
+  if (activeSpeechKind !== 'ambient' || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  activeSpeech = null;
+  activeSpeechKind = null;
+}
 
 function setPan(panner: PannerNode, x: number, z: number) {
   if (!ctx) return;
@@ -68,6 +118,11 @@ function makeNoiseBed(low: number, high: number): Bed {
 export function setEngineMuted(value: boolean) {
   muted = value;
   if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.05);
+  if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+    activeSpeech = null;
+    activeSpeechKind = null;
+  }
 }
 
 export function engineSoundStart() {
@@ -135,7 +190,7 @@ export function engineSoundStart() {
   rainNoise.connect(rainFilter); rainFilter.connect(rainGain); rainGain.connect(master);
   rainNoise.start();
   lastAmbientUpdate = 0;
-  nextHorn = 5; nextBell = 11; nextDog = 3; nextBird = 1;
+  nextHorn = 5; nextBell = 11; nextDog = 3; nextBird = 1; nextCrowdTalk = 7;
 }
 
 export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number, running: boolean, boost = false, braking = false) {
@@ -219,6 +274,10 @@ export function engineSoundDialogue() {
   });
 }
 
+export function engineSoundSpeakDialogue(text: string) {
+  speakLine(text, 'dialogue', 0.82);
+}
+
 export function engineSoundShopBell(playerX: number, playerZ: number) {
   if (!ctx || muted) return;
   oneShot([880, 1320, 1760], playerX, playerZ, 0.9, 'sine', 0.045);
@@ -270,7 +329,17 @@ export function engineSoundAmbientUpdate(
     crowdBed.filter.frequency.setTargetAtTime(570 + Math.sin(elapsed * 2.2) * 110, now, 0.3);
     crowdBed.gain.gain.setTargetAtTime(active ? Math.max(0, 0.026 * (1 - pedestrian.distance / 55)) : 0, now, 0.35);
   } else crowdBed.gain.gain.setTargetAtTime(0, now, 0.25);
-  if (!active) return;
+  if (!active) {
+    stopAmbientSpeech();
+    return;
+  }
+
+  if (pedestrian && pedestrian.distance < 32 && elapsed > nextCrowdTalk) {
+    const line = CROWD_BARKS[Math.floor(Math.random() * CROWD_BARKS.length)];
+    const volume = 0.08 + 0.12 * (1 - pedestrian.distance / 32);
+    speakLine(line, 'ambient', volume);
+    nextCrowdTalk = elapsed + 16 + Math.random() * 12;
+  }
 
   if (car && car.distance < 58 && elapsed > nextHorn) {
     nextHorn = elapsed + 9 + Math.random() * 15;

@@ -235,7 +235,7 @@ function landmarkAsset(lm: TempleLandmark): { name: string; scale: number } | nu
   const n = lm.name.toLowerCase();
   const id = Math.abs(lm.id);
   const vary = 0.9 + (id % 5) * 0.05;
-  if (/dhunge|hiti|spout|stone tap/.test(n)) return { name: 'dhunge_dhara_stone_spout', scale: vary };
+  if (/dhunge|hiti|spout|stone tap/.test(n)) return { name: 'nepal_light_dhunge_dhara', scale: vary };
   if (/mane|mani|prayer wheel/.test(n)) return { name: 'mani_prayer_wheel_wall', scale: vary };
   if (/ganesh|ganesha/.test(n)) return { name: 'ganesh_street_shrine', scale: 1.05 * vary };
   if (/machhindranath|chariot|rath/.test(n)) return { name: 'chariot_wheel_machhindranath', scale: vary };
@@ -245,14 +245,14 @@ function landmarkAsset(lm: TempleLandmark): { name: string; scale: number } | nu
   if (/bell|ghanta/.test(n)) return { name: id % 2 ? 'temple_bell_stone_pillars' : 'temple_bell_brick_arch', scale: vary };
   if (/chaitya/.test(n)) return { name: 'stone_chaitya', scale: 1.05 * vary };
   if (/chorten/.test(n)) return { name: 'votive_chorten', scale: vary };
-  if (/stupa/.test(n)) return { name: 'boudha_style_stupa', scale: 0.95 * vary };
+  if (/stupa/.test(n)) return { name: 'nepal_light_buddhist_stupa', scale: 0.95 * vary };
   if (/pati|sattal|resthouse|rest house|shelter/.test(n)) {
     return { name: id % 2 ? 'pati_resthouse' : 'sattal_2storey_shelter', scale: 0.85 * vary };
   }
-  if (/bahal|bihar|vihara|monastery/.test(n)) return { name: 'bahal_gateway_arch', scale: vary };
+  if (/bahal|bihar|vihara|monastery/.test(n)) return { name: 'nepal_light_bahal_monastery', scale: vary };
   if (/chautari|pipal|peepal/.test(n)) return { name: 'pipal_chautara_shrine', scale: vary };
   if (/temple|mandir|pagoda|shrine|mahadev|krishna|durbar|devi|bhairav/.test(n)) {
-    return { name: id % 2 ? 'pagoda_temple_3tier' : 'pagoda_temple_shrine_2tier', scale: 0.9 * vary };
+    return { name: 'nepal_light_pagoda_temple', scale: 0.9 * vary };
   }
   const pick = ['pagoda_temple_shrine_2tier', 'stone_chaitya', 'votive_chorten', 'ganesh_street_shrine', 'mani_prayer_wheel_wall', 'gilded_torana_shrine', 'stone_pillar_gilded_finial'];
   return { name: pick[id % pick.length], scale: vary };

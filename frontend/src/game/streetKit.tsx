@@ -8,7 +8,49 @@ function HeroProp({ name, x, y, z, yaw, scale = 1 }: {
   scale?: number | [number, number, number];
 }) {
   const inst = useYatraSpawn(name, { castShadow: true });
-  if (!inst) return null;
+  if (!inst) {
+    const person = /vendor|shopkeeper/.test(name);
+    const vehicle = /taxi|tempo|rickshaw|scooter|motorcycle|car/.test(name);
+    const lamp = /lamp|lantern|streetlight/.test(name);
+    const shelter = /shelter|bus_stop/.test(name);
+    return (
+      <group position={[x, y, z]} rotation={[0, yaw, 0]} scale={scale}>
+        {person ? (
+          <group>
+            <mesh position={[0, 1.38, 0]}><sphereGeometry args={[0.2, 8, 8]} /><meshStandardMaterial color="#b9855c" /></mesh>
+            <mesh position={[0, 0.9, 0]}><boxGeometry args={[0.38, 0.68, 0.24]} /><meshStandardMaterial color="#9d4937" /></mesh>
+            <mesh position={[-0.1, 0.3, 0]}><boxGeometry args={[0.12, 0.55, 0.14]} /><meshStandardMaterial color="#353b43" /></mesh>
+            <mesh position={[0.1, 0.3, 0]}><boxGeometry args={[0.12, 0.55, 0.14]} /><meshStandardMaterial color="#353b43" /></mesh>
+          </group>
+        ) : vehicle ? (
+          <group>
+            <mesh position={[0, 0.65, 0]}><boxGeometry args={[1.3, 0.65, 2.2]} /><meshStandardMaterial color="#a43d31" /></mesh>
+            {[-0.48, 0.48].map((side) => [-0.68, 0.68].map((front) => (
+              <mesh key={`${side}-${front}`} position={[side, 0.27, front]} rotation={[0, 0, Math.PI / 2]}>
+                <cylinderGeometry args={[0.22, 0.22, 0.14, 10]} /><meshStandardMaterial color="#252525" />
+              </mesh>
+            )))}
+          </group>
+        ) : lamp ? (
+          <group>
+            <mesh position={[0, 2.2, 0]}><cylinderGeometry args={[0.06, 0.09, 4.4, 6]} /><meshStandardMaterial color="#494744" /></mesh>
+            <mesh position={[0.5, 4.25, 0]}><boxGeometry args={[1.1, 0.12, 0.22]} /><meshStandardMaterial color="#e5c57d" emissive="#c57c2c" emissiveIntensity={0.45} /></mesh>
+          </group>
+        ) : shelter ? (
+          <group>
+            <mesh position={[0, 2.2, 0]}><boxGeometry args={[3, 0.14, 1.8]} /><meshStandardMaterial color="#5c5144" /></mesh>
+            {[-1.2, 1.2].map((side) => <mesh key={side} position={[side, 1.1, 0]}><boxGeometry args={[0.1, 2.2, 0.1]} /><meshStandardMaterial color="#585858" /></mesh>)}
+            <mesh position={[0, 0.55, 0]}><boxGeometry args={[1.8, 0.12, 0.45]} /><meshStandardMaterial color="#856b4f" /></mesh>
+          </group>
+        ) : (
+          <group>
+            <mesh position={[0, 0.65, 0]}><boxGeometry args={[1.8, 1.3, 1.2]} /><meshStandardMaterial color="#96673f" /></mesh>
+            <mesh position={[0, 1.42, 0]}><boxGeometry args={[2.1, 0.12, 1.6]} /><meshStandardMaterial color="#b34f36" /></mesh>
+          </group>
+        )}
+      </group>
+    );
+  }
   return <primitive object={inst.object} position={[x, y, z]} rotation={[0, yaw, 0]} scale={scale} />;
 }
 
@@ -91,6 +133,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
       dummy.position.set(x, y, z); dummy.rotation.set(rx, yaw, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
       return dummy.matrix.clone();
     };
+    const orderedRoads = [...roads].sort((a, b) => a.id - b.id);
     const pushPoleSet = (x: number, z: number, yaw: number, perpX: number, perpZ: number, roadId: number) => {
       const gy = groundY(x, z);
       poles.push({ roadId, x, z, y: gy, yaw, perpX, perpZ });
@@ -107,7 +150,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
 
     // Junction nodes (OSM ways split at intersections): keep kit off them.
     const endpoints: [number, number][] = [];
-    for (const road of roads) {
+    for (const road of orderedRoads) {
       const pts = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
       if (pts.length >= 2) {
         if (Math.hypot(pts[0][0] - focus.x, pts[0][1] - focus.z) < detailRadius) endpoints.push(pts[0]);
@@ -117,7 +160,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     }
     const nearJunction = (x: number, z: number, minD = 7) => endpoints.some(([ex, ez]) => Math.hypot(x - ex, z - ez) < minD);
 
-    for (const road of roads) {
+    for (const road of orderedRoads) {
       const pts = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
       if (pts.length < 2) continue;
       const w = widthOf(road);
@@ -189,17 +232,17 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           if (!collides(px, pz, 1.2) && !nearJunction(px, pz, 8)) {
             const gy = groundY(px, pz);
             const faceYaw = faceYawOf(nx, nz, side);
-            const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 95;
-            if (near && teaCount < 8 && hash01(road.id * 5 + i) > 0.35) {
-              const stallPool = ['tea_stall', 'chiya_cart', 'momo_stall', 'street_food_cart', 'chiya_pasal', 'newari_khaja_ghar', 'kirana_pasal'];
+                const near = Math.hypot(px - focus.x, pz - focus.z) < 95;
+                if (near && teaCount < (lowPower ? 2 : 8) && hash01(road.id * 5 + i) > 0.35) {
+              const stallPool = ['nepal_light_chiya_pasal', 'nepal_light_momo_restaurant', 'nepal_light_kirana_pasal', 'nepal_light_tarkari_pasal', 'nepal_light_bakery', 'nepal_light_mobile_shop', 'nepal_light_hardware_shop'];
               const stallName = stallPool[Math.floor(hash01(road.id * 13 + i * 3) * stallPool.length)];
               const r = stallName.endsWith('pasal') || stallName === 'newari_khaja_ghar' ? 2.0 : 1.6;
               if (propClear(px, pz, r)) {
                 heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw, radius: r });
-                if (vendorCount < 8) {
+                if (vendorCount < (lowPower ? 2 : 8)) {
                   const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
                   if (propClear(vx, vz, 0.55)) {
-                    const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'person_vendor_woman' : 'shopkeeper_uncle';
+                    const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'nepal_light_street_vendor' : 'nepal_light_shopkeeper';
                     heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
                     vendorCount++;
                   }
@@ -211,13 +254,13 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
                 stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
                 stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
               }
-            } else if (near && fruitCount < 7 && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
+            } else if (near && fruitCount < (lowPower ? 1 : 7) && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
               const cartName = hash01(road.id * 19 + i) > 0.5 ? 'vegetable_vendor_cart' : 'fruit_cart';
               heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw, radius: 1.6 });
-              if (vendorCount < 8) {
+              if (vendorCount < (lowPower ? 2 : 8)) {
                 const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
                 if (propClear(vx, vz, 0.55)) {
-                  const vendorName = cartName === 'vegetable_vendor_cart' ? 'vegetable_vendor' : 'person_vendor_woman';
+                  const vendorName = cartName === 'vegetable_vendor_cart' ? 'nepal_light_street_vendor' : 'nepal_light_shopkeeper';
                   heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
                   vendorCount++;
                 }
@@ -248,9 +291,9 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
         }
         // GLB streetlights on wider roads near the camera. street_lamp_modern
         // has its arm along local +X; aim that arm across the kerb toward the road.
-        if (!lowPower && lampCount < 6 && w >= 6.5 && len > 24 && h > 0.18 && h < 0.32) {
+        if (lampCount < (lowPower ? 2 : 6) && w >= 6.5 && len > 24 && h > 0.18 && h < 0.32) {
           const [px, pz] = edge(ax + dx * 0.35, az + dz * 0.35, side * (w / 2 + 0.8));
-          const lampName = hash01(road.id * 3 + i * 7) > 0.45 ? 'street_lamp_modern' : 'tuki_lantern_post';
+          const lampName = lowPower ? 'nepal_light_streetlight' : hash01(road.id * 3 + i * 7) > 0.45 ? 'street_lamp_modern' : 'tuki_lantern_post';
           if (propClear(px, pz, 0.9) && !nearJunction(px, pz, 7) && Math.hypot(px - focus.x, pz - focus.z) < 85) {
             const lampYaw = lampName === 'street_lamp_modern'
               ? Math.atan2(nz * side, -nx * side)
@@ -260,39 +303,41 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
           }
         }
         // Roadside paan/beedi kiosk and bus shelter from the Kathmandu pack
-        if (!lowPower && kioskCount < 2 && w >= 6 && len > 26 && h > 0.62 && h < 0.78) {
+        if (kioskCount < (lowPower ? 1 : 2) && w >= 6 && len > 26 && h > 0.62 && h < 0.78) {
           const [px, pz] = edge(ax + dx * 0.55, az + dz * 0.55, side * (w / 2 + 1.5));
           if (propClear(px, pz, 1.3) && !nearJunction(px, pz, 9) && Math.hypot(px - focus.x, pz - focus.z) < 75) {
-            heroProps.push({ key: `kiosk-${road.id}-${i}`, name: 'paan_kiosk', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 1.3 });
+            heroProps.push({ key: `kiosk-${road.id}-${i}`, name: lowPower ? 'nepal_light_kirana_pasal' : 'paan_kiosk', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 1.3 });
             kioskCount++;
           }
         }
-        if (!lowPower && shelterCount < 1 && w >= 7 && len > 30 && h > 0.55 && h < 0.62) {
+        if (shelterCount < 1 && w >= 7 && len > 30 && h > 0.55 && h < 0.62) {
           const [px, pz] = edge(ax + dx * 0.42, az + dz * 0.42, side * (w / 2 + 1.7));
           if (propClear(px, pz, 2.1) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
-            heroProps.push({ key: `shelter-${road.id}-${i}`, name: 'bus_shelter', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 2.1 });
+            heroProps.push({ key: `shelter-${road.id}-${i}`, name: lowPower ? 'nepal_light_bus_stop' : 'bus_shelter', x: px, y: groundY(px, pz), z: pz, yaw: faceYawOf(nx, nz, side), radius: 2.1 });
             shelterCount++;
           }
         }
         // Parked Kathmandu taxi / tempo safely off the carriageway
-        if (!lowPower && parkedCount < 2 && w >= 7 && len > 28 && h > 0.04 && h < 0.14) {
+        if (parkedCount < (lowPower ? 1 : 2) && w >= 7 && len > 28 && h > 0.04 && h < 0.14) {
           const [px, pz] = edge(ax + dx * 0.72, az + dz * 0.72, side * (w / 2 + 1.85));
           if (propClear(px, pz, 1.9) && !nearJunction(px, pz, 10) && Math.hypot(px - focus.x, pz - focus.z) < 70) {
-            const veh = hash01(road.id * 23 + i) > 0.5 ? 'kathmandu_taxi' : 'tempo_three_wheeler';
+            const veh = lowPower
+              ? hash01(road.id * 23 + i) > 0.5 ? 'nepal_light_taxi_hatchback' : 'nepal_light_safa_tempo'
+              : hash01(road.id * 23 + i) > 0.5 ? 'kathmandu_taxi' : 'tempo_three_wheeler';
             heroProps.push({ key: `parked-${road.id}-${i}`, name: veh, x: px, y: groundY(px, pz), z: pz, yaw: yaw + (hash01(road.id + i) - 0.5) * 0.12, radius: 1.9 });
             parkedCount++;
           }
         }
         // Kathmandu street furniture on the footpath (bounded, collision-safe)
-        if (!lowPower && furnitureCount < 4 && w >= 6 && len > 22 && h > 0.06 && h < 0.92) {
+        if (furnitureCount < (lowPower ? 2 : 4) && w >= 6 && len > 22 && h > 0.06 && h < 0.92) {
           const at = 0.25 + (furnitureCount % 3) * 0.22;
           const [px, pz] = edge(ax + dx * at, az + dz * at, side * (w / 2 + 1.45));
           const pick = hash01(road.id * 31 + i * 5);
-          const item = pick > 0.78 ? 'wheelie_bin_hub'
-            : pick > 0.56 ? 'public_drinking_tap'
-            : pick > 0.34 ? 'water_tank_street_stand'
-            : 'kathmandu_cycle_rickshaw';
-          const r = item === 'wheelie_bin_hub' || item === 'kathmandu_cycle_rickshaw' ? 1.6 : 1.0;
+          const item = pick > 0.78 ? (lowPower ? 'nepal_light_street_bin' : 'wheelie_bin_hub')
+            : pick > 0.56 ? (lowPower ? 'nepal_light_park_bench' : 'public_drinking_tap')
+            : pick > 0.34 ? (lowPower ? 'nepal_light_traffic_signs' : 'water_tank_street_stand')
+            : (lowPower ? 'nepal_light_concrete_and_railing_barriers' : 'kathmandu_cycle_rickshaw');
+          const r = item.includes('barriers') || item === 'wheelie_bin_hub' || item === 'kathmandu_cycle_rickshaw' ? 1.6 : 1.0;
           if (propClear(px, pz, r) && !nearJunction(px, pz, 8) && Math.hypot(px - focus.x, pz - focus.z) < 72) {
             heroProps.push({
               key: `furn-${road.id}-${i}`, name: item, x: px, y: groundY(px, pz), z: pz,
@@ -322,7 +367,7 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     // Guaranteed pole run along the longest nearby road (visible wires near spawn)
     {
       let best: { pts: [number, number][]; id: number; total: number } | null = null;
-      for (const road of roads) {
+      for (const road of orderedRoads) {
         const pts = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
         let total = 0;
         for (let i = 1; i < pts.length; i++) {
