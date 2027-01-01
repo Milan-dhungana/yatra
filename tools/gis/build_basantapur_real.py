@@ -50,6 +50,53 @@ def parse_levels(v):
 def chunk_key(x, z):
     return (int(math.floor(x / CHUNK)), int(math.floor(z / CHUNK)))
 
+def point_in_polygon(point, polygon):
+    x, z = point
+    inside = False
+    for i, (ax, az) in enumerate(polygon):
+        bx, bz = polygon[i - 1]
+        dx, dz = bx - ax, bz - az
+        cross = (x - ax) * dz - (z - az) * dx
+        if abs(cross) <= 1e-8 and min(ax, bx) - 1e-8 <= x <= max(ax, bx) + 1e-8 and min(az, bz) - 1e-8 <= z <= max(az, bz) + 1e-8:
+            return True
+        if (az > z) != (bz > z) and x < (dx * (z - az) / dz) + ax:
+            inside = not inside
+    return inside
+
+def segment_intersects_rect(start, end, min_x, min_z, max_x, max_z):
+    x, z = start
+    dx, dz = end[0] - x, end[1] - z
+    t_min, t_max = 0.0, 1.0
+    for p, q in (
+        (-dx, x - min_x),
+        (dx, max_x - x),
+        (-dz, z - min_z),
+        (dz, max_z - z),
+    ):
+        if abs(p) <= 1e-12:
+            if q < 0:
+                return False
+            continue
+        t = q / p
+        if p < 0:
+            t_min = max(t_min, t)
+        else:
+            t_max = min(t_max, t)
+        if t_min > t_max:
+            return False
+    return True
+
+def polygon_intersects_rect(points, min_x, min_z, max_x, max_z):
+    if any(min_x <= x <= max_x and min_z <= z <= max_z for x, z in points):
+        return True
+    corners = ((min_x, min_z), (min_x, max_z), (max_x, min_z), (max_x, max_z))
+    if any(point_in_polygon(corner, points) for corner in corners):
+        return True
+    return any(
+        segment_intersects_rect(start, end, min_x, min_z, max_x, max_z)
+        for start, end in zip(points, points[1:] + points[:1])
+    )
+
 def chunk_keys_for_points(points, closed=False):
     """Return chunk cells touched by a feature, including long segments between vertices."""
     if not points:
@@ -63,6 +110,9 @@ def chunk_keys_for_points(points, closed=False):
             (cx, cz)
             for cx in chunk_range(min_x, max_x)
             for cz in chunk_range(min_z, max_z)
+            if polygon_intersects_rect(
+                points, cx * CHUNK, cz * CHUNK, (cx + 1) * CHUNK, (cz + 1) * CHUNK
+            )
         }
 
     cells = set()

@@ -25,16 +25,17 @@
  "postgis": "skipped (--skip-postgis)",
  "postgis_ok": false,
  "counts": {
-  "buildings": 351146,
-  "roads": 33319,
+  "buildings": 351149,
+  "roads": 33321,
   "water": 517,
   "landmarks": 697,
-  "chunks": 1303
+  "traffic_signals": 49,
+  "chunks": 1450
  },
  "height_sources": {
-  "median_by_type": 333659,
-  "osm_height": 219,
-  "osm_levels_x3.0": 16595,
+  "median_by_type": 333658,
+  "osm_height": 221,
+  "osm_levels_x3.0": 16597,
   "median_global": 673
  },
  "height_note": "osm_height/osm_width are surveyed tags; osm_levels_x3.0, median_* and class_default are estimates (see per-feature source flags).",

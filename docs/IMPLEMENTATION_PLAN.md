@@ -1,31 +1,29 @@
 # Yatra Kathmandu — Technical Implementation Plan
 
-Status: execution plan (phased, incremental). Grounded in the audited codebase as of `ae582b1`.
+Status: living phased roadmap (incremental). The original audit was grounded in `ae582b1`; several proposed systems have since shipped. See `docs/PROGRESS.md` for current implementation status and open limitations. The historical phase checklists below are acceptance guidance, not a claim that every item remains unimplemented.
 
 ## 1. Audit summary (current state)
 
 ### Working core — preserve, do not replace
-- `frontend/src/game/BasantapurWorld.tsx` (~2320 lines): main 3D Kathmandu world. Loads `/data/real/terrain.json`, `/data/real/manifest.json`, `/data/kathmandu-valley-osm.json`, `/data/real/mountain_profiles.json`; streams 500 m real OSM/DEM chunks around the player; spatial grid index (`OSMGrid`), ground height sampling, building wall collisions, terrain mesh, grass, water, buildings, facade details, trees, street kit, life, temples, landmarks, deliveries.
+- `frontend/src/game/BasantapurWorld.tsx`: main 3D Kathmandu world. Loads `/data/real/terrain.json`, `/data/real/manifest.json`, `/data/kathmandu-valley-osm.json`, `/data/real/mountain_profiles.json`; streams 500 m real OSM/DEM chunks around the player; spatial grid index (`OSMGrid`), ground height sampling, building wall collisions, terrain mesh, grass, water, buildings, facade details, trees, street kit, life, temples, landmarks, deliveries.
 - `frontend/src/game/state.ts`: shared Zustand state (camera mode, time of day, input, odometer, deliveries, discovery, pause).
 - `frontend/src/game/vehiclePhysics.ts`: SI-unit motorcycle dynamics (speed, lean, suspension, wheelie, boost, brake).
-- `frontend/src/game/BikeModel.tsx`: loads `/assets/models/road-motorcycle.glb`, animates wheels, mounts procedural `RiderModel`.
+- `frontend/src/game/BikeModel.tsx`: loads the supplied Kathmandu main-motorcycle GLB for the Classic player bike, animates named wheels and steering, and mounts the procedural `RiderModel`.
 - `frontend/src/game/life.tsx`, `streetKit.tsx`, `temples.tsx`, `engineSound.ts`: instanced pedestrians/traffic/animals, street props, landmark architecture, procedural audio.
 - `frontend/src/ui/App.tsx`, `WorldMapPanel.tsx`: HUD, minimap, MapLibre + OSRM navigation, landmark photos, touch controls.
-- `tools/gis/build_basantapur_real.py`: reproducible OSM PBF + Copernicus DEM pipeline; `frontend/public/data/real/manifest.json` documents provenance (351 146 buildings, 33 319 roads, 1303 chunks, 697 landmarks, surveyed vs estimated heights).
+- `tools/gis/build_basantapur_real.py`: reproducible OSM PBF + Copernicus DEM pipeline. The freshly regenerated bundle records 351,149 buildings, 33,321 roads, 1,450 chunks, 697 landmarks, 49 traffic signals and surveyed-vs-estimated height provenance. `tools/gis/reindex_bundled_chunks.py` can repair tile coverage from checked-in geometry without needing the source PBF or DEM.
 
-### Committed but unwired assets
-- `frontend/public/models/yatra/manifest.json`: 62 GLBs (motorcycles, scooters, cars, jeeps, taxis, buses, microbus, safa, bicycles, houses, temple, stupa, trees, poles, prayer flags, streetlights, tea/fruit stalls, people with `idle`/`walk` clips, cows, pigeons, Dharahara, road/brick/backdrop). Metres, Y-up, +Z forward.
-- `frontend/src/yatra-assets.js`: `loadYatra(base)` -> `{ manifest, spawn }` with `{ object, play(clipName), update(dt, speed) }`. Zero imports anywhere.
-- `frontend/src/game/postfx.tsx`: `EffectComposer` + bloom + volumetric light + color grading. Zero imports; has correctness defects listed below.
+### Integrated assets and presentation
+- The Yatra GLB catalog is loaded through `frontend/src/game/yatraAssets.ts` and used for player and traffic bikes, nearby traffic and pedestrians, street props, animals and landmark models, with instanced fallbacks for distance/performance.
+- `frontend/src/game/postfx.tsx` is wired into the main scene on non-low-power profiles, with the current render, bloom, sun glow, color grading and output passes.
+- The user-supplied player motorcycle is stored at `frontend/public/assets/models/kathmandu-main-motorcycle.glb`.
 
-### Documented gaps (`docs/PROGRESS.md` and audit)
-- `cameraMode === 'first'` is not first-person: it is a closer chase camera (distance 6.2, height 2.85); `follow` is (11.5, 5.6).
-- No walking/foot mode, no photo mode, no dynamic weather, no true cockpit view.
-- `timeOfDay` has three presets (`morning`, `golden`, `dusk`) with no dynamic cycle or weather-linked lighting.
-- Building heights are mostly estimated (`median_by_type`, `osm_levels_x3.0`, `median_global`); only 219 OSM `height` tags are surveyed. Must never be presented as surveyed accuracy.
-- `postfx.tsx` is broken if wired as-is (`addAfterEffect(composer.render)` double-renders; `UnrealBloomPass` gets strength as resolution; non-neutral saturation/volumetric math).
-- Free steering can leave roads; no road-following traffic lanes; limited vehicle-to-pedestrian interaction.
-- External Maptoolkit/OSRM free endpoints are not production SLAs; large initial bundle and chunk payloads; touch controls not validated on real device.
+### Current open risks
+- Building heights are mostly estimated; only 219 OSM `height` tags are surveyed. Never present the generated heights as survey-grade.
+- The player can leave mapped roads, and the vehicle model is arcade-style rather than a full tire simulation.
+- The bundled map is now a fresh export from the Geofabrik Nepal OSM extract (2026-12-31 snapshot) and Copernicus DEM GLO-30 tile. It remains a rectangular coverage crop rather than an administrative Kathmandu Valley boundary.
+- The build reports large Three.js and MapLibre chunks; target-device frame-time, memory and touch testing remain outstanding.
+- External Maptoolkit/OSRM free endpoints are not production SLAs.
 
 ## 2. Principles and constraints
 1. **Geographic honesty**: use real OSM geometry and DEM terrain; label estimated building heights as estimates; no fabricated "real" coordinates or placeholder buildings where OSM footprints exist.

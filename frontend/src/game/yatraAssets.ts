@@ -286,20 +286,6 @@ export const PEDESTRIAN_GLB_VARIANTS = [
   'person_office',
   'person_porter_doko',
   'person_traffic_police',
-  'college_student',
-  'young_commuter',
-  'shopkeeper_uncle',
-  'traffic_police',
-  'elderly_man_daura',
-  'grandmother_red_sari',
-  'grandmother_makasi',
-  'buddhist_monk',
-  'apron_porter',
-  'street_sweeper',
-  'trekking_tourist',
-  'vegetable_vendor',
-  'motorcycle_courier',
-  'taxi_driver',
 ] as const;
 
 export const BIKE_VARIANT_GLB: Record<BikeVariant, string | null> = {

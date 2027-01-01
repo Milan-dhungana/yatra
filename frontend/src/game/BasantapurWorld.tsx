@@ -228,8 +228,16 @@ function collidesWithBuildings(x: number, z: number, buildings: OSMWay[], radius
 
 function collidesWithBike(x: number, z: number, heading: number, buildings: OSMWay[]) {
   const forwardX = Math.sin(heading), forwardZ = -Math.cos(heading);
-  for (const offset of [-0.72, 0, 0.72]) {
-    if (collidesWithBuildings(x + forwardX * offset, z + forwardZ * offset, buildings, 0.48)) return true;
+  const rightX = Math.cos(heading), rightZ = Math.sin(heading);
+  for (const longitudinal of [-0.82, 0, 0.82]) {
+    for (const lateral of [-0.34, 0, 0.34]) {
+      if (collidesWithBuildings(
+        x + forwardX * longitudinal + rightX * lateral,
+        z + forwardZ * longitudinal + rightZ * lateral,
+        buildings,
+        0.36,
+      )) return true;
+    }
   }
   return false;
 }
@@ -272,15 +280,17 @@ function ColliderDebug({ buildings }: { buildings: OSMWay[] }) {
     </lineSegments>
     <Html position={[0, 12, 0]} center>
       <div style={{ padding: '6px 9px', color: '#fff', background: 'rgba(20,20,20,.82)', font: '12px monospace', whiteSpace: 'nowrap' }}>
-        B DEBUG · red: building footprints · yellow: map boundary
+      COLLISION DEBUG · Ctrl+Alt+B
       </div>
     </Html>
   </>;
 }
 
 function nearestWallInfo(x: number, z: number, buildings: OSMWay[]) {
-  let bestDistSq = Number.POSITIVE_INFINITY;
-  let nx = 0, nz = 0;
+  let bestOutsideDistSq = Number.POSITIVE_INFINITY;
+  let outsideNx = 0, outsideNz = 0;
+  let bestInsideDistSq = Number.POSITIVE_INFINITY;
+  let insideNx = 0, insideNz = 0;
   let insideAny = false;
   for (const building of buildings) {
     const geometry = building.geometry;
@@ -288,11 +298,13 @@ function nearestWallInfo(x: number, z: number, buildings: OSMWay[]) {
     let inside = false;
     let bestLocalSq = Number.POSITIVE_INFINITY;
     let qx = x, qz = z;
+    let edgeX = 0, edgeZ = 0, signedArea = 0;
     for (let index = 0; index < geometry.length; index++) {
       const a = localPoint(geometry[index]);
       const b = localPoint(geometry[(index + 1) % geometry.length]);
       if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
       const dx = b[0] - a[0], dz = b[1] - a[1];
+      signedArea += a[0] * b[1] - b[0] * a[1];
       const lenSq = dx * dx + dz * dz;
       const t = lenSq > 0 ? THREE.MathUtils.clamp(((x - a[0]) * dx + (z - a[1]) * dz) / lenSq, 0, 1) : 0;
       const px = a[0] + t * dx, pz = a[1] + t * dz;
@@ -301,22 +313,50 @@ function nearestWallInfo(x: number, z: number, buildings: OSMWay[]) {
         bestLocalSq = d2;
         qx = px;
         qz = pz;
+        edgeX = dx;
+        edgeZ = dz;
       }
     }
     if (inside) insideAny = true;
-    if (bestLocalSq < bestDistSq) {
-      bestDistSq = bestLocalSq;
-      const d = Math.sqrt(bestLocalSq) || 1e-4;
-      if (inside) {
-        nx = (qx - x) / d;
-        nz = (qz - z) / d;
-      } else {
-        nx = (x - qx) / d;
-        nz = (z - qz) / d;
-      }
+    const distance = Math.sqrt(bestLocalSq);
+    let candidateNx: number, candidateNz: number;
+    if (distance > 1e-4) {
+      candidateNx = inside ? (qx - x) / distance : (x - qx) / distance;
+      candidateNz = inside ? (qz - z) / distance : (z - qz) / distance;
+    } else {
+      const edgeLength = Math.hypot(edgeX, edgeZ) || 1;
+      const winding = signedArea >= 0 ? 1 : -1;
+      candidateNx = winding * edgeZ / edgeLength;
+      candidateNz = -winding * edgeX / edgeLength;
+    }
+    if (inside && bestLocalSq < bestInsideDistSq) {
+      bestInsideDistSq = bestLocalSq;
+      insideNx = candidateNx;
+      insideNz = candidateNz;
+    } else if (!inside && bestLocalSq < bestOutsideDistSq) {
+      bestOutsideDistSq = bestLocalSq;
+      outsideNx = candidateNx;
+      outsideNz = candidateNz;
     }
   }
-  return { nx, nz, dist: Math.sqrt(bestDistSq), found: Number.isFinite(bestDistSq), inside: insideAny };
+  const distSq = insideAny ? bestInsideDistSq : bestOutsideDistSq;
+  return {
+    nx: insideAny ? insideNx : outsideNx,
+    nz: insideAny ? insideNz : outsideNz,
+    dist: Math.sqrt(distSq),
+    found: Number.isFinite(distSq),
+    inside: insideAny,
+  };
+}
+
+function cameraInsideBuilding(x: number, y: number, z: number, buildings: OSMWay[]) {
+  for (const building of buildings) {
+    const tags = building.tags ?? {};
+    const baseY = Number.parseFloat(tags._be ?? '0') || 0;
+    if (y < baseY - 0.15 || y > baseY + buildingHeight(tags, building.id) + 0.45) continue;
+    if (collidesWithBuildings(x, z, [building], 0.35)) return true;
+  }
+  return false;
 }
 
 function findClearSpawn(x: number, z: number, buildings: OSMWay[]) {
@@ -2201,15 +2241,15 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 260,
     fogFar: 1800,
     ambient: '#e2ecfb',
-    ambientIntensity: 0.34,
+    ambientIntensity: 0.46,
     hemiSky: '#a8d0f8',
     hemiGround: '#6c6860',
-    hemiIntensity: 0.64,
+    hemiIntensity: 0.8,
     sun: '#fff4dc',
     sunIntensity: 3.15,
     sunPos: [140, 88, 60],
     skyAtmosphere: { turbidity: 2.4, rayleigh: 0.9, mieCoefficient: 0.0020, mieDirectionalG: 0.76 },
-    post: { bloomStrength: 0.07, bloomThreshold: 1.4, exposure: 0.92, contrast: 1.08, saturation: 1.03, sunGlow: 0.03, sunTint: '#fff2d8' },
+    post: { bloomStrength: 0.07, bloomThreshold: 1.4, exposure: 1.0, contrast: 1.04, saturation: 1.03, sunGlow: 0.03, sunTint: '#fff2d8' },
   },
   golden: {
     sky: '#85b0d8',
@@ -2217,15 +2257,15 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 240,
     fogFar: 1700,
     ambient: '#dce6f5',
-    ambientIntensity: 0.30,
+    ambientIntensity: 0.42,
     hemiSky: '#9fc5ec',
     hemiGround: '#625e57',
-    hemiIntensity: 0.58,
+    hemiIntensity: 0.72,
     sun: '#ffe0ab',
     sunIntensity: 3.35,
     sunPos: [-160, 56, -72],
     skyAtmosphere: { turbidity: 2.6, rayleigh: 1.0, mieCoefficient: 0.0024, mieDirectionalG: 0.78 },
-    post: { bloomStrength: 0.09, bloomThreshold: 1.36, exposure: 0.93, contrast: 1.09, saturation: 1.05, sunGlow: 0.04, sunTint: '#ffe0ad' },
+    post: { bloomStrength: 0.09, bloomThreshold: 1.36, exposure: 1.0, contrast: 1.04, saturation: 1.05, sunGlow: 0.04, sunTint: '#ffe0ad' },
   },
   dusk: {
     sky: '#182238',
@@ -2233,10 +2273,10 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     fogNear: 130,
     fogFar: 1150,
     ambient: '#7e96cc',
-    ambientIntensity: 0.28,
+    ambientIntensity: 0.36,
     hemiSky: '#5c74a8',
     hemiGround: '#24202b',
-    hemiIntensity: 0.36,
+    hemiIntensity: 0.44,
     sun: '#9fb4e8',
     sunIntensity: 0.95,
     sunPos: [-60, 90, 50],
@@ -2436,7 +2476,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
-      if (event.key.toLowerCase() === 'b') setShowColliderDebug((value) => !value);
+      if (event.key.toLowerCase() === 'b' && event.ctrlKey && event.altKey) setShowColliderDebug((value) => !value);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -2622,6 +2662,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const rollRef = useRef(0);
   const view = useMemo(() => new THREE.Vector3(), []);
   const look = useMemo(() => new THREE.Vector3(), []);
+  const cameraAnchor = useMemo(() => new THREE.Vector3(), []);
+  const cameraDesired = useMemo(() => new THREE.Vector3(), []);
   const lastStoreSync = useRef(0);
   const lastMapSync = useRef({ x: initialSpawn.x, z: initialSpawn.z, heading: initialSpawn.heading, time: 0 });
   const suspension = useRef({ displacement: 0, velocity: 0 });
@@ -3122,12 +3164,39 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         look.set(p.x + fwdX * 12, groundY + 1.45, p.z + fwdZ * 12);
       }
 
+      if (cameraMode === 'follow') {
+        cameraAnchor.set(activeX, activeGroundY + 1.4, activeZ);
+        cameraDesired.copy(view);
+        const distance = cameraAnchor.distanceTo(cameraDesired);
+        const steps = Math.ceil(distance / 0.75);
+        for (let step = 1; step <= steps; step++) {
+          const t = step / steps;
+          const x = THREE.MathUtils.lerp(cameraAnchor.x, cameraDesired.x, t);
+          const y = THREE.MathUtils.lerp(cameraAnchor.y, cameraDesired.y, t);
+          const z = THREE.MathUtils.lerp(cameraAnchor.z, cameraDesired.z, t);
+          const nearby = queryGrid(spatialIndex.buildings, x, z, 0.6);
+          if (cameraInsideBuilding(x, y, z, nearby)) {
+            view.copy(cameraAnchor).lerp(cameraDesired, Math.max(0.08, (step - 1) / steps - 0.02));
+            break;
+          }
+        }
+      }
+
       if (!cameraInitialized.current) {
         state.camera.position.copy(view);
         cameraInitialized.current = true;
       } else {
         const lerpRate = cameraMode === 'cockpit' || cameraMode === 'first' ? 18 : 6.5;
         state.camera.position.lerp(view, 1 - Math.exp(-dt * lerpRate));
+      }
+      if (cameraMode === 'follow') {
+        const cameraBuildings = queryGrid(spatialIndex.buildings, state.camera.position.x, state.camera.position.z, 0.6);
+        if (cameraInsideBuilding(
+          state.camera.position.x,
+          state.camera.position.y,
+          state.camera.position.z,
+          cameraBuildings,
+        )) state.camera.position.copy(view);
       }
       state.camera.lookAt(look);
       if (!game.onFoot && (cameraMode === 'cockpit' || cameraMode === 'first')) {
@@ -3258,7 +3327,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         ))}
       </group>
       {heroBuildings.map((way) => <KathmanduBuildingAsset key={way.id} way={way} />)}
-      {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 260)} />}
+      {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 55)} />}
       <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} />
       <StreetTrees roads={roads} nearbyBuildings={treeBuildings} />
       <StreetKit roads={streetPropRoads} focus={chunkFocus} detailRadius={LOW_POWER ? 78 : 112} toLocal={toLocal} groundY={groundHeight} collides={collidesCb} widthOf={widthOfCb} dusk={dusk} polesRef={poleRef} teaStallsRef={teaStallsRef} lowPower={LOW_POWER} />

@@ -2,12 +2,14 @@
 
 ## Current playable slice
 
-- Playable 3D Kathmandu Valley covering Kathmandu, Patan and Bhaktapur from a bundled OpenStreetMap based extract with 12,000+ building footprint features and 34,000+ mapped street segments, plus 500 m chunk streaming (`frontend/public/data/real/`). Building heights are mostly estimated (`median_by_type`, `osm_levels_x3.0`, `median_global`); only 219 OSM `height` tags are surveyed.
+- Playable 3D Kathmandu Valley covering Kathmandu, Patan and Bhaktapur from a fresh Geofabrik Nepal OSM extract and Copernicus DEM GLO-30 tile, with 351,149 building footprints, 33,321 mapped roads, 517 water features, 697 landmarks, and 500 m chunk streaming (`frontend/public/data/real/`). Building heights are mostly estimated (`median_by_type`, `osm_levels_x3.0`, `median_global`); only 221 OSM `height` tags are surveyed.
+- **Geographic chunk coverage:** roads, water, and building footprints are assigned to every 500 m tile their geometry intersects. The regenerated dataset has 1,450 chunk files; polygon assignment excludes empty tiles inside concave footprint bounding boxes. Terrain, roads, buildings, water and landmarks share the exporter’s local tangent-plane origin.
 - **Post-processing & lighting (`postfx.tsx`, `SceneLighting`):** Fixed `EffectComposer` pipeline (`RenderPass` -> `UnrealBloomPass` -> `SunGlowPass` -> neutral `ColorGradingPass` -> `OutputPass`), physical sky scattering for morning/golden, starfield for dusk, player-following shadow frustum, and `LOW_POWER` bypass.
 - **Yatra GLB asset catalog (`yatraAssets.ts`):** Lazy, cached loader wired into `BikeModel` (selectable Classic, Red Bike, Ridehail, Scooter), `Life` (near-camera GLB traffic with spinning wheels, animated `idle`/`walk` pedestrians, cows, street dogs with distance LOD fallback to `InstancedMesh`), `StreetKit` (tea stalls, fruit carts, prayer flags, streetlights), and `Temples` (`dharahara_tower`, `stupa`, `temple_pagoda`, `dhunge_dhara`).
 - **Camera & walking modes:** Wide chase (`follow`), true rider eye-height first-person (`first`), handlebar/gauge cockpit (`cockpit`) with speed-dependent FOV and subtle lean, plus dismount/walk mode (`E`) with animated GLB avatar, building footprint collision, and bike re-mount.
 - **Dynamic weather & day cycle (`WeatherEffects.tsx`):** `clear`, `haze`, `rain`, and `fog` presets with optional automatic time-of-day cycling, rain particle system, rain ambience via WebAudio (`engineSound.ts`), wet road specular roughness, and reduced wet-road grip in `vehiclePhysics.ts`.
-- **Traffic & pedestrian AI (`life.tsx`):** Motor vehicles restricted to motorable OSM road classes with class-based speed tiers, `oneway` tag respect, pedestrian/player yielding, horn reaction (`H`), and honest OSM-only traffic signals (zero fabricated signals where OSM tags are absent).
+- **Traffic & pedestrian AI (`life.tsx`):** 40 pedestrians and 20 mixed Kathmandu traffic agents follow motorable OSM road classes with class-based speed tiers, `oneway` tag respect, pedestrian/player yielding, horn reaction (`H`), and OSM-mapped signals. Nearby pedestrians use Nepalese GLB models with idle/walk animations; distant crowds use animated instanced figures. Local buses and tempos stop at marked roadside service stops, exchange simulated passengers, and show nearby pickup/drop-off counts. Forty-nine signal nodes are included in the fresh Geofabrik OSM extract (2026-12-31 snapshot); 48 are within 3 m of a mapped road centerline. Nearby streets have denser food stalls and vendors, with brighter fill lighting for facades and road surfaces.
+- **Collision & camera safety (`BasantapurWorld.tsx`):** Motorcycle collision samples cover the bike's width as well as its length, depenetration prefers the wall of the footprint actually containing the player, and the follow camera clips at building walls instead of passing through them.
 - **Gameplay & hardening:** Photo mode (`P`) with `OrbitControls`, focal length, filters, and PNG capture; radius-based landmark discovery persisted to `localStorage` with XP and toast notifications; expanded Kathmandu Valley delivery loop with weather/dusk bonus multipliers; interactive tea stalls, temples, and Dharahara viewpoint prompts (`E`); lazy-loaded `WorldMapPanel` with 8 s OSRM request timeout.
 - Basantapur plaza details, vendors, pedestrians, motorcycle/rider and landmark markers are part of the Kathmandu world. Selecting another Kathmandu Valley landmark moves the ride start to that place.
 - Shared destination selection for Pokhara and Kathmandu, with curated landmark coordinates and city-specific route lists.
@@ -30,11 +32,12 @@
 ## Known gaps
 
 - Default Maptoolkit community map and OSRM demo endpoints are not production SLAs. Production/high-volume use needs an eligible Maptoolkit plan and a dedicated routing provider or Mapbox credentials.
-- Free steering can leave the road surface; the lightweight arcade controller does not simulate suspension, collisions, traffic or road snapping.
-- Kathmandu geometry is a bundled OSM based extract; building façades and generic block heights are generated, and mapped coverage may have gaps. Pokhara uses live provider tiles.
+- The player can leave mapped road surfaces; handling is arcade-style, not a full tire/vehicle dynamics model. Road-following AI is separate from the player controller.
+- The fresh export uses the Kathmandu coverage rectangle from the source dataset, not an administrative Kathmandu Valley boundary. Building heights remain mostly estimates, and OSM coverage/tagging can be incomplete.
+- Kathmandu building façades are generated from mapped footprints and many heights are estimates. OSM coverage and signal tagging can be incomplete. Pokhara uses live provider tiles.
 - Destinations are curated points, not a complete tourism dataset. Tal Barahi is correctly identified as boat access and excluded from drive routing.
 - The Django backend remains a profile API scaffold; authentication, other domain APIs, PostGIS schema and deployment are outstanding.
-- Mobile touch controls need real-device validation.
+- The production build reports several chunks over 500 kB. Frame time, memory, and touch controls still need measurements on target devices; do not treat the current desktop smoke test as a performance certification.
 
 ## Verification
 

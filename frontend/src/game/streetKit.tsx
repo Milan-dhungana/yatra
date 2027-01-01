@@ -190,13 +190,13 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
             const gy = groundY(px, pz);
             const faceYaw = faceYawOf(nx, nz, side);
             const near = !lowPower && Math.hypot(px - focus.x, pz - focus.z) < 95;
-            if (near && teaCount < 6 && hash01(road.id * 5 + i) > 0.35) {
+            if (near && teaCount < 8 && hash01(road.id * 5 + i) > 0.35) {
               const stallPool = ['tea_stall', 'chiya_cart', 'momo_stall', 'street_food_cart', 'chiya_pasal', 'newari_khaja_ghar', 'kirana_pasal'];
               const stallName = stallPool[Math.floor(hash01(road.id * 13 + i * 3) * stallPool.length)];
               const r = stallName.endsWith('pasal') || stallName === 'newari_khaja_ghar' ? 2.0 : 1.6;
               if (propClear(px, pz, r)) {
                 heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw, radius: r });
-                if (vendorCount < 5) {
+                if (vendorCount < 8) {
                   const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
                   if (propClear(vx, vz, 0.55)) {
                     const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'person_vendor_woman' : 'shopkeeper_uncle';
@@ -211,10 +211,10 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
                 stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
                 stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
               }
-            } else if (near && fruitCount < 5 && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
+            } else if (near && fruitCount < 7 && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
               const cartName = hash01(road.id * 19 + i) > 0.5 ? 'vegetable_vendor_cart' : 'fruit_cart';
               heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw, radius: 1.6 });
-              if (vendorCount < 5) {
+              if (vendorCount < 8) {
                 const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
                 if (propClear(vx, vz, 0.55)) {
                   const vendorName = cartName === 'vegetable_vendor_cart' ? 'vegetable_vendor' : 'person_vendor_woman';

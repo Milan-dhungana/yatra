@@ -606,7 +606,7 @@ export default function App() {
                   <li><b>Routing &amp; 3D Tiles:</b> Maptoolkit community style &amp; OSRM demo (optional Mapbox)</li>
                   <li><b>Rendering:</b> Three.js, React Three Fiber, Rapier, RCAS-style sharpening pass</li>
                   <li><b>Typography:</b> Marcellus, Mukta, Tiro Devanagari Hindi (SIL OFL 1.1)</li>
-                  <li><b>3D Assets:</b> CC0 road motorcycle (3DAssets.dev) &amp; bundled Yatra GLB pack</li>
+                  <li><b>3D Assets:</b> User-supplied motorcycle GLB &amp; bundled Yatra GLB pack</li>
                 </ul>
               </div>
             )}

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import type { RoadLike } from './streetKit';
 import { trafficGeometries } from './trafficModels';
@@ -43,6 +44,7 @@ type Path = {
   pedestrianFriendly: boolean;
   oneway: 0 | 1 | -1;
   speedLimit: number;
+  transitStops: number[];
   minX: number;
   minZ: number;
   maxX: number;
@@ -386,9 +388,9 @@ function CrosswalkMarking({ junction, groundY }: { junction: Junction; groundY: 
   );
 }
 
-export const AMBIENT_PEDESTRIAN_COUNT = 30;
+export const AMBIENT_PEDESTRIAN_COUNT = 40;
 const WALKERS = AMBIENT_PEDESTRIAN_COUNT;
-export const AMBIENT_TRAFFIC_COUNT = 16;
+export const AMBIENT_TRAFFIC_COUNT = 20;
 const VEHICLES = AMBIENT_TRAFFIC_COUNT;
 const DOGS = 4;
 const COWS = 2;
@@ -407,10 +409,52 @@ function syncLifeRefEntries(entries: { x: number; z: number }[], count: number) 
   entries.length = count;
 }
 
+function TransitStopMarker({ x, z, yaw, groundY, stopKey, servedStops }: {
+  x: number;
+  z: number;
+  yaw: number;
+  groundY: (x: number, z: number) => number;
+  stopKey: string;
+  servedStops: { current: Map<string, number> };
+}) {
+  const waitingPassenger = useRef<THREE.Group>(null);
+  const y = groundY(x, z);
+  useFrame(({ clock }) => {
+    if (waitingPassenger.current) {
+      waitingPassenger.current.visible = (servedStops.current.get(stopKey) ?? 0) <= clock.elapsedTime;
+    }
+  });
+  return (
+    <group position={[x, y, z]} rotation={[0, yaw, 0]}>
+      <mesh position={[0, 1.15, 0]} castShadow>
+        <cylinderGeometry args={[0.045, 0.065, 2.3, 7]} />
+        <meshStandardMaterial color="#373c36" roughness={0.85} />
+      </mesh>
+      <mesh position={[0, 2.05, 0]}>
+        <boxGeometry args={[0.72, 0.48, 0.08]} />
+        <meshStandardMaterial color="#245642" roughness={0.7} />
+      </mesh>
+      <Html position={[0, 2.05, 0.055]} center distanceFactor={22} style={{ pointerEvents: 'none' }}>
+        <div style={{ color: '#fff2d6', font: '700 9px system-ui', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>LOCAL BUS STOP</div>
+      </Html>
+      <group ref={waitingPassenger} position={[0.65, 0, 1.1]}>
+        <mesh position={[0, 0.92, 0]}>
+          <capsuleGeometry args={[0.19, 0.66, 3, 7]} />
+          <meshStandardMaterial color="#6e4937" roughness={0.92} />
+        </mesh>
+        <mesh position={[0, 1.55, 0]}>
+          <sphereGeometry args={[0.16, 9, 7]} />
+          <meshStandardMaterial color="#b9855d" roughness={0.9} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 // Realistic Kathmandu traffic mix: motorcycles, scooters, hatchbacks, sedans,
 // EV SUVs, taxis, Safa tempos, microbuses, city/local/tourist buses, jeeps,
 // cycle rickshaws, and Nepali cargo trucks.
-const VEHICLE_TYPES = [0, 2, 3, 1, 4, 0, 3, 1, 2, 1, 8, 6, 5, 4, 3, 0];
+const VEHICLE_TYPES = [0, 2, 3, 1, 4, 0, 3, 1, 2, 1, 8, 6, 5, 4, 3, 0, 0, 2, 1, 3];
 const VEHICLE_COUNTS = VEHICLE_TYPES.reduce((counts, type) => {
   counts[type] += 1;
   return counts;
@@ -440,20 +484,24 @@ export default function Life({
   const { motorPaths, walkPaths, intersections } = useMemo(() => {
     const motor: Path[] = [];
     const walk: Path[] = [];
+    const nodeKey = ([x, z]: [number, number]) => `${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`;
+    const signalNodeKeys = new Set(signals.map((signal) => nodeKey(toLocal(signal.lon, signal.lat))));
     for (const road of roads) {
-      const pts = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
-      if (pts.length < 2) continue;
-      const cum = [0];
+      const sourcePoints = (road.geometry ?? []).map((p) => toLocal(p.lon, p.lat));
+      if (sourcePoints.length < 2) continue;
+      const sourceCum = [0];
       let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-      for (const [x, z] of pts) {
+      for (const [x, z] of sourcePoints) {
         minX = Math.min(minX, x); minZ = Math.min(minZ, z);
         maxX = Math.max(maxX, x); maxZ = Math.max(maxZ, z);
       }
-      for (let i = 1; i < pts.length; i++) {
-        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      for (let i = 1; i < sourcePoints.length; i++) {
+        sourceCum.push(sourceCum[i - 1] + Math.hypot(
+          sourcePoints[i][0] - sourcePoints[i - 1][0],
+          sourcePoints[i][1] - sourcePoints[i - 1][1],
+        ));
       }
-      const total = cum[cum.length - 1];
-      if (total < 14) continue;
+      const total = sourceCum[sourceCum.length - 1];
       const highway = road.tags?.highway ?? '';
       const width = widthOf(road);
       const motorable = MOTOR_HIGHWAYS.test(highway) && width >= 3.6 && total > 22;
@@ -462,18 +510,48 @@ export default function Life({
 
       const onewayTag = (road.tags?.oneway ?? '').toLowerCase();
       const oneway: 0 | 1 | -1 = onewayTag === 'yes' || onewayTag === '1' ? 1 : onewayTag === '-1' ? -1 : 0;
-      const nodeKey = ([x, z]: [number, number]) => `${Math.round(x * 2) / 2}:${Math.round(z * 2) / 2}`;
-      const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
-      const entry: Path = {
-        id: `${road.id}:${nodeKey(pts[0])}:${nodeKey(pts[pts.length - 1])}`,
-        pts, cum, total, width, highway, motorable, pedestrianFriendly, oneway,
-        speedLimit: speedTierFor(highway),
-        minX, minZ, maxX, maxZ, curve,
-        startNode: nodeKey(pts[0]), endNode: nodeKey(pts[pts.length - 1]),
-        startLinks: [], endLinks: [], startJunction: null, endJunction: null,
-      };
-      if (motorable) motor.push(entry);
-      if (pedestrianFriendly) walk.push(entry);
+      if (total < 14) continue;
+      const cuts = [0];
+      for (let i = 1; i < sourcePoints.length - 1; i++) {
+        if (
+          signalNodeKeys.has(nodeKey(sourcePoints[i])) &&
+          sourceCum[i] - sourceCum[cuts[cuts.length - 1]] >= 14 &&
+          total - sourceCum[i] >= 14
+        ) cuts.push(i);
+      }
+      cuts.push(sourcePoints.length - 1);
+      for (let cut = 1; cut < cuts.length; cut++) {
+        const start = cuts[cut - 1], end = cuts[cut];
+        const pts = sourcePoints.slice(start, end + 1);
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) {
+          cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        }
+        const segmentLength = cum[cum.length - 1];
+        if (segmentLength < 14) continue;
+        const bounds = pts.reduce((value, [x, z]) => ({
+          minX: Math.min(value.minX, x),
+          minZ: Math.min(value.minZ, z),
+          maxX: Math.max(value.maxX, x),
+          maxZ: Math.max(value.maxZ, z),
+        }), { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity });
+        const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
+        const transitStopCount = motorable && segmentLength >= 34 ? Math.max(1, Math.floor(segmentLength / 42)) : 0;
+        const entry: Path = {
+          id: `${road.id}:${nodeKey(pts[0])}:${nodeKey(pts[pts.length - 1])}`,
+          pts, cum, total: segmentLength, width, highway, motorable, pedestrianFriendly, oneway,
+          speedLimit: speedTierFor(highway),
+          transitStops: Array.from(
+            { length: transitStopCount },
+            (_, index) => segmentLength * (index + 1) / (transitStopCount + 1),
+          ),
+          ...bounds, curve,
+          startNode: nodeKey(pts[0]), endNode: nodeKey(pts[pts.length - 1]),
+          startLinks: [], endLinks: [], startJunction: null, endJunction: null,
+        };
+        if (motorable) motor.push(entry);
+        if (pedestrianFriendly) walk.push(entry);
+      }
     }
 
     const nodeLinks = new Map<string, EndpointLink[]>();
@@ -494,7 +572,9 @@ export default function Life({
     for (const [key, links] of nodeLinks) {
       const [x, z] = key.split(':').map(Number);
       const hasOsmSignal = Boolean(nodeHasSignal.get(key));
-      const junctionMeta = links.length >= 3 ? { key, phase: hash01(Math.round(x * 53 + z * 97)) * 32, hasOsmSignal } : null;
+      const junctionMeta = links.length >= 3 || (hasOsmSignal && links.length >= 2)
+        ? { key, phase: hash01(Math.round(x * 53 + z * 97)) * 32, hasOsmSignal }
+        : null;
       for (const link of links) {
         const path = motor[link.pathIndex];
         if (link.atStart) { path.startLinks = links; path.startJunction = junctionMeta; }
@@ -513,6 +593,24 @@ export default function Life({
     }
     return { motorPaths: motor, walkPaths: walk.length ? walk : motor, intersections: visibleIntersections };
   }, [roads, signals, toLocal, widthOf]);
+  const servedTransitStops = useRef(new Map<string, number>());
+  const transitStops = useMemo(() => {
+    const unique = new Map<string, { x: number; z: number; yaw: number; stopKey: string }>();
+    const currentPosition = useGame.getState().playerPosition;
+    const [px, pz] = toLocal(currentPosition[0], currentPosition[1]);
+    for (const path of motorPaths) {
+      for (const s of path.transitStops) {
+        const at = pointAt(path, s);
+        const nx = -at.dz, nz = at.dx;
+        const x = at.x + nx * (path.width / 2 + 1.8);
+        const z = at.z + nz * (path.width / 2 + 1.8);
+        if (Math.hypot(x - px, z - pz) > 125) continue;
+        const stopKey = `${Math.round(at.x / 4)}:${Math.round(at.z / 4)}`;
+        if (!unique.has(stopKey) && unique.size < 12) unique.set(stopKey, { x, z, yaw: Math.atan2(at.dx, at.dz), stopKey });
+      }
+    }
+    return [...unique.values()];
+  }, [motorPaths, toLocal]);
 
   const walkers = useMemo(() => Array.from({ length: WALKERS }, (_, i) => ({
     path: 0, pathId: '', initialized: false, s: 0, dir: i % 2 ? 1 : -1, yaw: Number.NaN, speed: 0.78 + hash01(i * 3.7) * 0.6,
@@ -528,6 +626,12 @@ export default function Life({
       type,
       slot: VEHICLE_TYPES.slice(0, i).filter((t) => t === type).length,
       length: [2.1, 2.0, 4.1, 4.2, 3.0, 6.1, 8.2, 4.7, 3.2, 7.0][type] ?? 4.2,
+      serviceStopPathId: '',
+      serviceStopS: Number.NaN,
+      lastServiceStopPathId: '',
+      lastServiceStopS: Number.NaN,
+      dwellRemaining: 0,
+      passengers: Math.floor(hash01(i * 19.7) * 5) + 2,
       x: Number.NaN,
       z: Number.NaN,
     };
@@ -589,6 +693,7 @@ export default function Life({
   const initialPlayer = useGame.getState().playerPosition;
   const playerLocalRef = useRef<[number, number]>(toLocal(initialPlayer[0], initialPlayer[1]));
   const birdFlockCenter = useRef<[number, number]>(plaza);
+  const [transitNotice, setTransitNotice] = useState<{ x: number; z: number; message: string; expires: number } | null>(null);
 
   useEffect(() => {
     if (!motorPaths.length) return;
@@ -698,6 +803,13 @@ export default function Life({
       reservedWalkerSpawns.push({ x: pick.x, z: pick.z });
     });
     const reservedRoadSpawns: Array<{ x: number; z: number; vehicleIndex: number }> = [];
+    const transitSpawnPaths = motorPaths.flatMap((p, i) => p.transitStops.flatMap((s) => {
+      const at = pointAt(p, s);
+      const distance = Math.hypot(at.x - px, at.z - pz);
+      return distance >= 26 && distance < ACTIVE_RADIUS - 10
+        ? [{ p, i, s, distance, x: at.x, z: at.z }]
+        : [];
+    }));
     vehicles.forEach((v, i) => {
       if (v.initialized) {
         const same = motorById.get(v.pathId);
@@ -734,7 +846,12 @@ export default function Life({
         return;
       }
       const desiredDistance = 36 + (i % 6) * 13;
-      const src = roadPaths
+      const servesPassengers = v.type === 5 || v.type === 6 || v.type === 8;
+      const stopRoadPaths = servesPassengers
+        ? transitSpawnPaths
+        : roadPaths;
+      const spawnPaths = stopRoadPaths.length ? stopRoadPaths : roadPaths;
+      const src = spawnPaths
         .map((candidate) => {
           const tooCloseToSpawned = vehicles.some((other, j) => {
             if (j === i) return false;
@@ -874,6 +991,7 @@ export default function Life({
     syncLifeRefEntries(lifeRef.current.birds, PIGEONS_GROUND);
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    if (transitNotice && t >= transitNotice.expires) setTransitNotice(null);
     if (!motorPaths.length) return;
     const currentPlayer = useGame.getState().playerPosition;
     const playerLocal = toLocal(currentPlayer[0], currentPlayer[1]);
@@ -1136,11 +1254,52 @@ export default function Life({
         if (signalTime >= 18) signalGap = Math.max(0, endpointDistance - 5.2 - v.length * 0.5);
       }
 
+      const servesPassengers = v.type === 5 || v.type === 6 || v.type === 8;
+      if (servesPassengers && v.serviceStopPathId !== path.id) {
+        v.serviceStopPathId = path.id;
+        v.serviceStopS = Number.NaN;
+        v.dwellRemaining = 0;
+      }
+      if (servesPassengers && !Number.isFinite(v.serviceStopS)) {
+        const notJustServed = (stop: number) =>
+          v.lastServiceStopPathId !== path.id || Math.abs(stop - v.lastServiceStopS) > 1;
+        const nextStop = path.transitStops.find((stop) => (stop - v.s) * v.dir > 10 && notJustServed(stop))
+          ?? path.transitStops.find((stop) => Math.abs(stop - v.s) <= 8 && notJustServed(stop));
+        if (nextStop !== undefined) v.serviceStopS = nextStop;
+      }
+      let serviceStopGap = Infinity;
+      if (servesPassengers && Number.isFinite(v.serviceStopS)) {
+        serviceStopGap = (v.serviceStopS - v.s) * v.dir - v.length * 0.5;
+        if (serviceStopGap <= 2.4 && serviceStopGap >= -v.length && v.dwellRemaining <= 0) {
+          v.s = v.serviceStopS;
+          v.speed = 0;
+          v.lastServiceStopPathId = path.id;
+          v.lastServiceStopS = v.serviceStopS;
+          const alighting = Math.min(v.passengers, Math.floor(hash01(i * 37 + v.serviceStopS) * 3));
+          const boarding = Math.min(8 - (v.passengers - alighting), 1 + Math.floor(hash01(i * 71 + v.serviceStopS) * 3));
+          v.passengers += boarding - alighting;
+          v.dwellRemaining = 3.2;
+          const message = `${v.type === 8 ? 'Tempo' : 'Bus'} · ${boarding} boarded · ${alighting} got off · ${v.passengers} aboard`;
+          const stopPoint = pointAt(path, v.s);
+          servedTransitStops.current.set(
+            `${Math.round(stopPoint.x / 4)}:${Math.round(stopPoint.z / 4)}`,
+            t + 6.4,
+          );
+          if (Math.hypot(stopPoint.x - playerLocal[0], stopPoint.z - playerLocal[1]) < 160) {
+            setTransitNotice({ x: stopPoint.x, z: stopPoint.z, message, expires: t + 3.8 });
+          }
+        }
+      }
+
       const cruise = path.speedLimit * v.cruiseFactor;
-      const obstacleGap = Math.min(leaderGap, signalGap, hazardGap);
+      const obstacleGap = Math.min(leaderGap, signalGap, hazardGap, serviceStopGap);
       // Hard bumper-to-bumper guard: if already overlapping/very close to another vehicle ahead, freeze immediately.
       let targetSpeed = cruise;
-      if (obstacleGap <= 0.65) {
+      if (v.dwellRemaining > 0) {
+        v.dwellRemaining = Math.max(0, v.dwellRemaining - dt);
+        targetSpeed = 0;
+        if (v.dwellRemaining === 0) v.serviceStopS = Number.NaN;
+      } else if (obstacleGap <= 0.65) {
         targetSpeed = 0;
         v.speed = Math.min(v.speed, 0);
       } else if (obstacleGap < 100) {
@@ -1661,12 +1820,27 @@ export default function Life({
   return (
     <group ref={groupRef}>
       {/* Crosswalks at mapped multi-way junctions; traffic signals ONLY where OSM tags them. */}
+      {transitStops.map((stop) => (
+        <TransitStopMarker key={stop.stopKey} {...stop} groundY={groundY} servedStops={servedTransitStops} />
+      ))}
       {nearbyIntersections.map((junction) => (
         <group key={`junction-${junction.key}`}>
           {junction.hasOsmSignal && <TrafficSignal junction={junction} groundY={groundY} />}
           <CrosswalkMarking junction={junction} groundY={groundY} />
         </group>
       ))}
+      {transitNotice && (
+        <Html
+          position={[transitNotice.x, groundY(transitNotice.x, transitNotice.z) + 3.4, transitNotice.z]}
+          center
+          distanceFactor={34}
+          style={{ pointerEvents: 'none', whiteSpace: 'nowrap' }}
+        >
+          <div style={{ borderRadius: 16, padding: '7px 11px', color: '#fff5df', background: 'rgba(25, 45, 37, .9)', border: '1px solid rgba(232, 183, 105, .8)', font: '600 12px system-ui', boxShadow: '0 4px 16px rgba(0,0,0,.32)' }}>
+            {transitNotice.message}
+          </div>
+        </Html>
+      )}
       {!lowPower && vehicles.slice(0, MAX_GLB_VEHICLES).map((v, i) => {
         const pool = TRAFFIC_GLB_VARIANTS[v.type];
         if (!pool || pool.length === 0) return null;
