@@ -8,7 +8,6 @@ export type PbrTextureSet = {
 };
 
 const BASE = '/textures/kathmandu/';
-const LOW_POWER = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 
 /**
  * Derive a tangent-space normal map and a roughness map from an image or canvas
@@ -26,7 +25,7 @@ function buildDerivedMaps(
     repeatY: number;
   },
 ): { normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const size = LOW_POWER ? 256 : 512;
+  const size = 256;
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = size;
   srcCanvas.height = size;
@@ -249,15 +248,17 @@ export function createKathmanduPbrSet(
     state.normalMap = upgradedDerived.normalMap;
     state.roughnessMap = upgradedDerived.roughnessMap;
 
-    oldMap.dispose();
-    oldNormal.dispose();
-    oldRough.dispose();
-
     onUpgrade?.({
       map: upgradedMap,
       normalMap: upgradedDerived.normalMap,
       roughnessMap: upgradedDerived.roughnessMap,
     });
+    // Defer disposal until after React swaps live materials to the upgraded textures.
+    window.setTimeout(() => {
+      oldMap.dispose();
+      oldNormal.dispose();
+      oldRough.dispose();
+    }, 500);
   };
   img.onerror = () => {
     // Keep procedural PBR fallback silently if the optional file isn't present.

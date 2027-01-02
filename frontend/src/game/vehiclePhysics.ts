@@ -44,6 +44,20 @@ export const getEngineRpm = (speedMs: number) => calculateRPM(speedMs);
  * State interface for motorcycle physics.
  * Speed is in metres per second (m/s), throttle in [-1, 1].
  */
+export interface VehicleTuning {
+  maxSpeedMs?: number;
+  boostSpeedMs?: number;
+  maxReverseMs?: number;
+  accelMs2?: number;
+  brakeDecelMs2?: number;
+  turnRateRadS?: number;
+  understeerKneeMs?: number;
+  wheelRadius?: number;
+  canWheelie?: boolean;
+  leanSign?: -1 | 1;
+  leanScale?: number;
+}
+
 export interface MotorcycleState {
   /** Current forward speed in metres per second (m/s) */
   speed: number;
@@ -65,6 +79,19 @@ export interface MotorcycleState {
   wheelieButton?: boolean;
   /** Surface grip multiplier (1.0 dry asphalt, ~0.72 wet/rain road) */
   grip?: number;
+  /** Optional per-vehicle physics tuning from vehicles.ts */
+  tuning?: VehicleTuning;
+}
+
+export function getGearLabel(speedMs: number): string {
+  if (speedMs < -0.25) return 'R';
+  const absSpeed = Math.abs(speedMs);
+  if (absSpeed < 0.25) return 'N';
+  if (absSpeed < 5.5) return '1';
+  if (absSpeed < 11.5) return '2';
+  if (absSpeed < 18.5) return '3';
+  if (absSpeed < 26.5) return '4';
+  return '5';
 }
 
 function calculateRPM(speed: number): number {
@@ -82,15 +109,20 @@ function calculateRPM(speed: number): number {
  * Guaranteed finite and non-zero at standstill when throttle is applied.
  */
 function calculateAcceleration(state: MotorcycleState): number {
-  const { speed, forward, brake, boost } = state;
+  const { speed, forward, brake, boost, tuning } = state;
   const grip = THREE.MathUtils.clamp(state.grip ?? 1.0, 0.5, 1.1);
   const absSpeed = Math.abs(speed);
+  const maxSpeed = tuning?.maxSpeedMs ?? MAX_SPEED;
+  const maxBoost = tuning?.boostSpeedMs ?? MAX_SPEED_BOOST;
+  const maxReverse = tuning?.maxReverseMs ?? MAX_REVERSE_SPEED;
+  const accelFromRest = tuning?.accelMs2 ?? ACCEL_FROM_REST;
+  const brakeDecel = tuning?.brakeDecelMs2 ?? BRAKE_DECEL;
 
   // Hard brake (Space): strong deceleration scaled by road grip with ABS modulation
   // to avoid instant unnatural lockup at high speed on wet/cobble surfaces.
   if (brake) {
     const absEfficiency = absSpeed > 12 && grip < 0.85 ? 0.92 + 0.08 * Math.sin(absSpeed * 3.1) : 1.0;
-    const decel = BRAKE_DECEL * grip * absEfficiency;
+    const decel = brakeDecel * grip * absEfficiency;
     if (speed > 0.05) return -decel;
     if (speed < -0.05) return decel;
     return 0;
@@ -99,10 +131,10 @@ function calculateAcceleration(state: MotorcycleState): number {
   // Throttle forward (W / Up)
   if (forward > 0) {
     if (speed < -0.1) {
-      return ACCEL_FROM_REST * forward * 1.4 * grip;
+      return accelFromRest * forward * 1.4 * grip;
     }
-    const topSpeed = boost ? MAX_SPEED_BOOST : MAX_SPEED;
-    const accelBase = ACCEL_FROM_REST * forward * (boost ? BOOST_ACCEL_MULTIPLIER : 1) * (0.72 + 0.28 * grip);
+    const topSpeed = boost ? maxBoost : maxSpeed;
+    const accelBase = accelFromRest * forward * (boost ? BOOST_ACCEL_MULTIPLIER : 1) * (0.72 + 0.28 * grip);
     const ratio = THREE.MathUtils.clamp(speed / topSpeed, 0, 1);
     // Tyre traction envelope: slightly softens peak launch force on slippery surfaces
     const tractionLimit = 9.81 * grip * 1.15;
@@ -114,7 +146,7 @@ function calculateAcceleration(state: MotorcycleState): number {
     if (speed > 0.25) {
       return SLOW_DECEL * forward * grip;
     }
-    const reverseRatio = THREE.MathUtils.clamp(absSpeed / MAX_REVERSE_SPEED, 0, 1);
+    const reverseRatio = THREE.MathUtils.clamp(absSpeed / maxReverse, 0, 1);
     return REVERSE_ACCEL * forward * Math.max(0, 1 - reverseRatio);
   }
 
@@ -132,30 +164,30 @@ function calculateAcceleration(state: MotorcycleState): number {
 /**
  * Integrate speed over dt, preventing overshoot through zero while braking/coasting.
  */
-export function integrateSpeed(speed: number, acceleration: number, dt: number): number {
+export function integrateSpeed(speed: number, acceleration: number, dt: number, maxReverse = MAX_REVERSE_SPEED, maxForward = MAX_SPEED_BOOST + 2): number {
   const next = speed + acceleration * dt;
   // If acceleration opposes current motion, do not let it flip sign in one step
   if (speed !== 0 && Math.sign(acceleration) !== 0 && Math.sign(acceleration) !== Math.sign(speed)) {
     if (Math.sign(next) !== Math.sign(speed)) return 0;
   }
   if (Math.abs(next) < 0.02 && acceleration === 0) return 0;
-  return THREE.MathUtils.clamp(next, -MAX_REVERSE_SPEED, MAX_SPEED_BOOST + 2);
+  return THREE.MathUtils.clamp(next, -maxReverse, maxForward);
 }
 
 /**
  * Yaw rate in rad/s. Positive yawRate = turning left (matches steering = +1 for A/left).
  */
-function calculateYawRate(speed: number, steering: number): number {
+function calculateYawRate(speed: number, steering: number, maxTurn = LOW_SPEED_TURN_RATE, knee = UNDERSTEER_KNEE_SPEED): number {
   const absSpeed = Math.abs(speed);
   if (Math.abs(steering) < 0.01) return 0;
   // Low-speed pivot so a stopped motorcycle can always turn away from walls/obstacles
   if (absSpeed < 0.5) {
-    return Math.sign(steering) * (0.9 + absSpeed * 0.6);
+    return Math.sign(steering) * (0.9 * (maxTurn / LOW_SPEED_TURN_RATE) + absSpeed * 0.45);
   }
 
-  const baseTurnRate = Math.min(absSpeed * LOW_SPEED_TURN_GAIN, LOW_SPEED_TURN_RATE);
-  const understeerFactor = 1 / (1 + Math.pow(absSpeed / UNDERSTEER_KNEE_SPEED, 2));
-  const magnitude = Math.min(baseTurnRate * understeerFactor, MAX_ABS_TURN_RATE);
+  const baseTurnRate = Math.min(absSpeed * LOW_SPEED_TURN_GAIN, maxTurn);
+  const understeerFactor = 1 / (1 + Math.pow(absSpeed / knee, 2));
+  const magnitude = Math.min(baseTurnRate * understeerFactor, Math.max(MAX_ABS_TURN_RATE, maxTurn));
 
   // Steering left (+1) turns left when moving forward; reverses steering sense in reverse
   const direction = Math.sign(steering) * (speed < 0 ? -1 : 1);
@@ -241,18 +273,26 @@ export function updateMotorcyclePhysics(
   const safeDt = THREE.MathUtils.clamp(dt, 0.0001, 0.05);
   const grip = THREE.MathUtils.clamp(state.grip ?? 1.0, 0.5, 1.1);
   const acceleration = calculateAcceleration(state);
-  const yawRate = calculateYawRate(state.speed, state.turn) * (0.82 + 0.18 * grip);
-  const leanAngle = calculateLean(state.speed, yawRate);
-
-  const [newWheelie, newStoppie] = updateStunts(
-    safeDt,
+  const yawRate = calculateYawRate(
     state.speed,
-    state.forward,
-    state.brake,
-    Boolean(state.wheelieButton),
-    state.wheelie || 0,
-    state.stoppie || 0,
-  );
+    state.turn,
+    state.tuning?.turnRateRadS ?? LOW_SPEED_TURN_RATE,
+    state.tuning?.understeerKneeMs ?? UNDERSTEER_KNEE_SPEED,
+  ) * (0.82 + 0.18 * grip);
+  const leanAngle = calculateLean(state.speed, yawRate);
+  const allowStunts = state.tuning?.canWheelie ?? true;
+
+  const [newWheelie, newStoppie] = allowStunts
+    ? updateStunts(
+        safeDt,
+        state.speed,
+        state.forward,
+        state.brake,
+        Boolean(state.wheelieButton),
+        state.wheelie || 0,
+        state.stoppie || 0,
+      )
+    : [0, 0];
   state.wheelie = newWheelie;
   state.stoppie = newStoppie;
 
@@ -261,6 +301,7 @@ export function updateMotorcyclePhysics(
   suspension.velocity = updatedSuspension.velocity;
   state.brakeDive = updatedSuspension.displacement;
 
+  const radius = state.tuning?.wheelRadius ?? WHEEL_RADIUS;
   return {
     acceleration,
     yawRate,
@@ -269,7 +310,8 @@ export function updateMotorcyclePhysics(
     stoppie: state.stoppie,
     brakeDive: state.brakeDive,
     rpm: calculateRPM(state.speed),
-    wheelAngularSpeed: state.speed / WHEEL_RADIUS,
+    gear: getGearLabel(state.speed),
+    wheelAngularSpeed: state.speed / radius,
     suspension: { ...updatedSuspension },
   };
 }

@@ -180,7 +180,7 @@ function MapTilesExperience({ started, destinationId, cityId, onMapReady }: Prop
             localMap.addSource('mapbox-dem', { type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512, maxzoom: 14 });
           }
           localMap.setTerrain({ source: 'mapbox-dem', exaggeration: 1 });
-          localMap.setConfigProperty('basemap', 'lightPreset', ({ morning: 'dawn', golden: 'dusk', dusk: 'night' } as const)[useGame.getState().timeOfDay]);
+          localMap.setConfigProperty('basemap', 'lightPreset', ({ sunrise: 'dawn', morning: 'day', afternoon: 'day', golden: 'dusk', dusk: 'dusk', night: 'night' } as const)[useGame.getState().timeOfDay]);
         }
         localMap.addSource('ride-route', {
           type: 'geojson',
@@ -307,7 +307,7 @@ function MapTilesExperience({ started, destinationId, cityId, onMapReady }: Prop
     if (!container.current) return;
     container.current.parentElement?.setAttribute('data-time', timeOfDay);
     if (MAPBOX_TOKEN) {
-      const lightPreset = ({ morning: 'dawn', golden: 'dusk', dusk: 'night' } as const)[timeOfDay];
+      const lightPreset = ({ sunrise: 'dawn', morning: 'day', afternoon: 'day', golden: 'dusk', dusk: 'dusk', night: 'night' } as const)[timeOfDay];
       map.current?.setConfigProperty('basemap', 'lightPreset', lightPreset);
     }
   }, [timeOfDay]);

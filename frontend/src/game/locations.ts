@@ -44,6 +44,9 @@ export const LOCATIONS: Destination[] = [
   { id: 'patan-durbar', city: 'kathmandu', name: 'Patan Durbar Square', subtitle: 'Lalitpur · Mangal Bazaar', coordinates: [85.32506, 27.6734], routeable: true, source: 'OpenStreetMap feature via Mapcarta: https://mapcarta.com/N2230569085' },
   { id: 'bhaktapur-durbar', city: 'kathmandu', name: 'Bhaktapur Durbar Square', subtitle: 'Bhaktapur old city', coordinates: [85.4281, 27.67219], routeable: true, source: 'OpenStreetMap feature via Mapcarta: https://mapcarta.com/W1192827651' },
   { id: 'dharahara', city: 'kathmandu', name: 'Dharahara', subtitle: 'Sundhara · central Kathmandu', coordinates: [85.31245, 27.70072], routeable: true, source: 'OpenStreetMap way 1363556903: https://www.openstreetmap.org/way/1363556903' },
+  { id: 'thamel', city: 'kathmandu', name: 'Thamel', subtitle: 'Thamel Chowk · traveller quarter', coordinates: [85.31138, 27.71434], routeable: true, source: 'OpenStreetMap via Mapcarta (Thamel Chowk)' },
+  { id: 'garden-of-dreams', city: 'kathmandu', name: 'Garden of Dreams', subtitle: 'Swapna Bagaicha · Kaiser Mahal', coordinates: [85.31483, 27.71411], routeable: true, source: 'OpenStreetMap way 85650618' },
+  { id: 'kirtipur', city: 'kathmandu', name: 'Kirtipur', subtitle: 'Bagh Bhairab Temple · hilltop town', coordinates: [85.27646, 27.67944], routeable: true, source: 'OpenStreetMap way 317754743' },
 ];
 
 export function getCity(id: CityId) {

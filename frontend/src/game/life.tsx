@@ -6,6 +6,7 @@ import type { RoadLike } from './streetKit';
 import { trafficGeometries } from './trafficModels';
 import { gameEvents, useGame } from './state';
 import { fitModelToHeight, PEDESTRIAN_GLB_VARIANTS, TRAFFIC_GLB_VARIANTS, useYatraSpawn, type YatraInstance } from './yatraAssets';
+import { npcDialogueManager, type NpcType } from './dialogueManager';
 
 // Living streets: walkers, traffic (bikes/scooters/taxis/microbuses/buses/jeeps/tempos),
 // dogs, cows and pigeons. Repeated distant entities use InstancedMesh; near-camera
@@ -221,7 +222,7 @@ function patchFadeShader(shader: THREE.WebGLProgramParametersWithUniforms) {
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceFade = instanceFade;');
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', '#include <common>\nvarying float vInstanceFade;')
-    .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse, opacity * vInstanceFade );');
+    .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'if ( vInstanceFade < 0.05 ) discard;\nvec4 diffuseColor = vec4( diffuse, opacity );');
 }
 
 /** Give each GLB instance its own alpha-hashed materials so fading one entity never fades another. */
@@ -235,7 +236,7 @@ function useFadeMaterials(inst: YatraInstance | null) {
         if (!mesh.material) return;
         const cloneOne = (src: THREE.Material) => {
           const c = src.clone();
-          c.alphaHash = true;
+          c.alphaHash = false;
           c.transparent = false;
           c.opacity = 1;
           c.needsUpdate = true;
@@ -255,7 +256,15 @@ function useFadeMaterials(inst: YatraInstance | null) {
 }
 
 function setFadeOpacity(mats: THREE.Material[], fade: number) {
-  for (const m of mats) m.opacity = fade;
+  const transparent = fade < 0.96;
+  for (const m of mats) {
+    if (m.transparent !== transparent) {
+      m.transparent = transparent;
+      m.depthWrite = !transparent;
+      m.needsUpdate = true;
+    }
+    m.opacity = fade;
+  }
 }
 
 function setInstanceFade(mesh: THREE.InstancedMesh | null, index: number, fade: number) {
@@ -388,7 +397,7 @@ function CrosswalkMarking({ junction, groundY }: { junction: Junction; groundY: 
   );
 }
 
-export const AMBIENT_PEDESTRIAN_COUNT = 40;
+export const AMBIENT_PEDESTRIAN_COUNT = 64;
 const WALKERS = AMBIENT_PEDESTRIAN_COUNT;
 export const AMBIENT_TRAFFIC_COUNT = 20;
 const VEHICLES = AMBIENT_TRAFFIC_COUNT;
@@ -400,7 +409,7 @@ const ACTIVE_RADIUS = 135;
 const GLB_VEHICLE_RADIUS = 88;
 const GLB_WALKER_RADIUS = 72;
 const MAX_GLB_VEHICLES = AMBIENT_TRAFFIC_COUNT;
-const MAX_GLB_WALKERS = 20;
+const MAX_GLB_WALKERS = 24;
 
 function syncLifeRefEntries(entries: { x: number; z: number }[], count: number) {
   for (let i = 0; i < count; i++) {
@@ -409,7 +418,36 @@ function syncLifeRefEntries(entries: { x: number; z: number }[], count: number) 
   entries.length = count;
 }
 
-function TransitStopMarker({ x, z, yaw, groundY, stopKey, servedStops }: {
+function makeBusStopSignTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1f5e42';
+  g.fillRect(0, 0, 256, 160);
+  g.strokeStyle = '#f2e6cb';
+  g.lineWidth = 8;
+  g.strokeRect(8, 8, 240, 144);
+  g.fillStyle = '#fff5df';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = 'bold 42px "Noto Sans Devanagari", Arial, sans-serif';
+  g.fillText('बस स्टप', 128, 58);
+  g.font = 'bold 26px Arial, sans-serif';
+  g.fillStyle = '#f3cb77';
+  g.fillText('BUS STOP', 128, 114);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+let cachedBusStopTex: THREE.CanvasTexture | null = null;
+function getBusStopTex() {
+  if (!cachedBusStopTex) cachedBusStopTex = makeBusStopSignTexture();
+  return cachedBusStopTex;
+}
+
+function TransitStopMarker({ x, z, yaw, groundY }: {
   x: number;
   z: number;
   yaw: number;
@@ -417,36 +455,18 @@ function TransitStopMarker({ x, z, yaw, groundY, stopKey, servedStops }: {
   stopKey: string;
   servedStops: { current: Map<string, number> };
 }) {
-  const waitingPassenger = useRef<THREE.Group>(null);
+  const tex = useMemo(getBusStopTex, []);
   const y = groundY(x, z);
-  useFrame(({ clock }) => {
-    if (waitingPassenger.current) {
-      waitingPassenger.current.visible = (servedStops.current.get(stopKey) ?? 0) <= clock.elapsedTime;
-    }
-  });
   return (
     <group position={[x, y, z]} rotation={[0, yaw, 0]}>
-      <mesh position={[0, 1.15, 0]} castShadow>
-        <cylinderGeometry args={[0.045, 0.065, 2.3, 7]} />
+      <mesh position={[0, 1.25, 0]} castShadow>
+        <cylinderGeometry args={[0.04, 0.055, 2.5, 7]} />
         <meshStandardMaterial color="#373c36" roughness={0.85} />
       </mesh>
-      <mesh position={[0, 2.05, 0]}>
-        <boxGeometry args={[0.72, 0.48, 0.08]} />
-        <meshStandardMaterial color="#245642" roughness={0.7} />
+      <mesh position={[0, 2.35, 0]}>
+        <boxGeometry args={[0.66, 0.42, 0.06]} />
+        <meshStandardMaterial map={tex} roughness={0.62} />
       </mesh>
-      <Html position={[0, 2.05, 0.055]} center distanceFactor={22} style={{ pointerEvents: 'none' }}>
-        <div style={{ color: '#fff2d6', font: '700 9px system-ui', letterSpacing: '.08em', whiteSpace: 'nowrap' }}>LOCAL BUS STOP</div>
-      </Html>
-      <group ref={waitingPassenger} position={[0.65, 0, 1.1]}>
-        <mesh position={[0, 0.92, 0]}>
-          <capsuleGeometry args={[0.19, 0.66, 3, 7]} />
-          <meshStandardMaterial color="#6e4937" roughness={0.92} />
-        </mesh>
-        <mesh position={[0, 1.55, 0]}>
-          <sphereGeometry args={[0.16, 9, 7]} />
-          <meshStandardMaterial color="#b9855d" roughness={0.9} />
-        </mesh>
-      </group>
     </group>
   );
 }
@@ -608,11 +628,13 @@ export default function Life({
       for (const s of path.transitStops) {
         const at = pointAt(path, s);
         const nx = -at.dz, nz = at.dx;
-        const x = at.x + nx * (path.width / 2 + 1.8);
-        const z = at.z + nz * (path.width / 2 + 1.8);
+        const x = at.x + nx * (path.width / 2 + 2.85);
+        const z = at.z + nz * (path.width / 2 + 2.85);
         if (Math.hypot(x - px, z - pz) > 125) continue;
+        if (collides && collides(x, z, 0.8)) continue;
+        if (isOnMotorRoad(motorPaths, x, z, 1.4)) continue;
         const stopKey = `${Math.round(at.x / 4)}:${Math.round(at.z / 4)}`;
-        if (!unique.has(stopKey) && unique.size < 12) unique.set(stopKey, { x, z, yaw: Math.atan2(at.dx, at.dz), stopKey });
+        if (!unique.has(stopKey) && unique.size < 6) unique.set(stopKey, { x, z, yaw: Math.atan2(at.dx, at.dz), stopKey });
       }
     }
     return [...unique.values()];
@@ -720,7 +742,7 @@ export default function Life({
         if (s < 6 || s > p.total - 6) continue;
         const at = pointAt(p, s);
         const distance = Math.hypot(at.x - px, at.z - pz);
-        if (distance >= 26 && distance < ACTIVE_RADIUS - 10) slots.push({ p, i, s, distance, x: at.x, z: at.z });
+        if (distance >= 42 && distance < ACTIVE_RADIUS - 10) slots.push({ p, i, s, distance, x: at.x, z: at.z });
       }
       return slots;
     }).sort((a, b) => a.distance - b.distance);
@@ -733,14 +755,14 @@ export default function Life({
         const qx = ax + dx * u, qz = az + dz * u, distance = Math.hypot(px - qx, pz - qz);
         if (distance < best.distance) best = { distance, s: p.cum[j - 1] + Math.sqrt(len2) * u };
       }
-      if (p.total <= 24) return [];
+      if (p.total <= 16) return [];
       const slots = [];
-      for (const offset of [0, -12, 12, -24, 24, -36, 36, -48, 48]) {
+      for (const offset of [0, -14, 14, -28, 28, -42, 42, -56, 56]) {
         const s = best.s + offset;
         if (s < 2 || s > p.total - 2) continue;
         const at = pointAt(p, s);
         const distance = Math.hypot(at.x - px, at.z - pz);
-        if (distance >= 8 && distance < ACTIVE_RADIUS - 10) {
+        if (distance >= 18 && distance < ACTIVE_RADIUS - 10) {
           slots.push({ p, i, s, distance, score: distance + (p.motorable ? 42 : 0), x: at.x, z: at.z });
         }
       }
@@ -781,17 +803,17 @@ export default function Life({
           const nx = -at.dz, nz = at.dx;
           const lateral = candidate.p.motorable ? candidate.p.width / 2 + w.lateral : (w.lateral > 0 ? 0.5 : -0.5);
           const x = at.x + nx * lateral, z = at.z + nz * lateral;
-          const tooCloseToReserved = reservedWalkerSpawns.some((other) => Math.hypot(x - other.x, z - other.z) < 2.8);
+          const tooCloseToReserved = reservedWalkerSpawns.some((other) => Math.hypot(x - other.x, z - other.z) < 6.5);
           const tooCloseToExisting = lifeRef.current.walkers.some((other, j) =>
-            j !== i && other.x < 1e8 && Math.hypot(x - other.x, z - other.z) < 2.8,
+            j !== i && other.x < 1e8 && Math.hypot(x - other.x, z - other.z) < 6.5,
           );
-          const blocked = collides ? collides(x, z, 0.4) : false;
+          const blocked = collides ? collides(x, z, 0.45) : false;
           return {
             candidate,
             x,
             z,
             invalid: tooCloseToReserved || tooCloseToExisting || blocked,
-            score: Math.abs(candidate.distance - desiredDistance) + hash01(i * 23.7 + candidate.s) * 0.1,
+            score: Math.abs(candidate.distance - desiredDistance) + hash01(i * 23.7 + candidate.s) * 4.5,
           };
         })
         .filter((slot) => !slot.invalid)
@@ -812,7 +834,7 @@ export default function Life({
     const transitSpawnPaths = motorPaths.flatMap((p, i) => p.transitStops.flatMap((s) => {
       const at = pointAt(p, s);
       const distance = Math.hypot(at.x - px, at.z - pz);
-      return distance >= 26 && distance < ACTIVE_RADIUS - 10
+      return distance >= 42 && distance < ACTIVE_RADIUS - 10
         ? [{ p, i, s, distance, x: at.x, z: at.z }]
         : [];
     }));
@@ -894,6 +916,8 @@ export default function Life({
       const spawn = pointAt(p, v.s);
       v.x = spawn.x;
       v.z = spawn.z;
+      lifeRef.current.traffic[i].x = spawn.x;
+      lifeRef.current.traffic[i].z = spawn.z;
       reservedRoadSpawns.push({ x: spawn.x, z: spawn.z, vehicleIndex: i });
       v.speed = p.speedLimit * 0.4;
     });
@@ -925,6 +949,8 @@ export default function Life({
   const groupRef = useRef<THREE.Group>(null);
   const fadeMeshesRef = useRef<THREE.InstancedMesh[]>([]);
   const walkerSlotMap = useRef<Array<number | null>>(Array(MAX_GLB_WALKERS).fill(null));
+  const lastNpcReactionCheck = useRef(0);
+  const [floatingBubble, setFloatingBubble] = useState<ReturnType<typeof npcDialogueManager.getActiveBubble>>(null);
 
   useEffect(() => {
     const meshes: THREE.InstancedMesh[] = [];
@@ -941,7 +967,7 @@ export default function Life({
       }
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
-        m.alphaHash = true;
+        m.alphaHash = false;
         m.transparent = false;
         m.onBeforeCompile = patchFadeShader;
         m.customProgramCacheKey = () => FADE_CACHE_KEY;
@@ -1060,6 +1086,32 @@ export default function Life({
     slots.forEach((wi, s) => { if (wi !== null) walkerSlotFor.set(wi, s); });
 
     walkers.forEach((w, i) => {
+      if (!w.initialized && walkPaths.length > 0) {
+        // Dynamically spawn/recycle pedestrians onto nearby streets around the player's current location
+        const startIdx = (i * 7) % walkPaths.length;
+        for (let step = 0; step < Math.min(walkPaths.length, 16); step++) {
+          const pIdx = (startIdx + step) % walkPaths.length;
+          const cand = walkPaths[pIdx];
+          if (cand.total < 14) continue;
+          const s = THREE.MathUtils.clamp(cand.total * hash01(i * 19.3 + step * 7.1 + t * 0.01), 2, Math.max(2, cand.total - 2));
+          const at = pointAt(cand, s);
+          const nx = -at.dz, nz = at.dx;
+          const baseOffset = cand.motorable ? cand.width / 2 + w.lateral : (w.lateral > 0 ? 0.5 : -0.5);
+          const rx = at.x + nx * baseOffset, rz = at.z + nz * baseOffset;
+          const dist = Math.hypot(rx - playerLocal[0], rz - playerLocal[1]);
+          if (dist >= 22 && dist <= ACTIVE_RADIUS - 16 && (!collides || !collides(rx, rz, 0.45))) {
+            const tooClose = lifeRef.current.walkers.some((other, j) => j !== i && other.x < 1e8 && Math.hypot(rx - other.x, rz - other.z) < 5.5);
+            if (!tooClose) {
+              w.path = pIdx;
+              w.pathId = cand.id;
+              w.s = s;
+              w.dodge = 0;
+              w.initialized = true;
+              break;
+            }
+          }
+        }
+      }
       if (!w.initialized || !walkPaths.length) {
         lifeRef.current.walkers[i].x = 1e9;
         lifeRef.current.walkers[i].z = 1e9;
@@ -1091,6 +1143,7 @@ export default function Life({
       const slotIdx = walkerSlotFor.get(i);
       const pose = slotIdx !== undefined ? walkerGlbPoses[slotIdx].current : null;
       if (distFade < 0.02) {
+        w.initialized = false; // Recycle out-of-range walkers so NPCs appear everywhere the player rides
         lifeRef.current.walkers[i].x = 1e9; lifeRef.current.walkers[i].z = 1e9;
         if (pose) { pose.active = false; pose.fade = 0; pose.blend = 0; }
         hideInstance(bodyRef.current, i);
@@ -1182,6 +1235,64 @@ export default function Life({
     if (headRef.current) headRef.current.instanceMatrix.needsUpdate = true;
     if (legRef.current) legRef.current.instanceMatrix.needsUpdate = true;
     if (armRef.current) armRef.current.instanceMatrix.needsUpdate = true;
+
+    // Reactive NPC dialogue triggers (~4 Hz, independent of movement AI)
+    if (t - lastNpcReactionCheck.current > 0.25) {
+      lastNpcReactionCheck.current = t;
+      const nowSec = performance.now() / 1000;
+      const gs = useGame.getState();
+      if (!gs.paused && !gs.photoMode) {
+        const playerSpeedKmh = gs.speed;
+        const doingWheelie = gs.wheelie > 0.35;
+        let closestIdx = -1;
+        let closestDist = 11.5;
+        let closestX = 0;
+        let closestZ = 0;
+        for (let wi = 0; wi < lifeRef.current.walkers.length; wi++) {
+          const wk = lifeRef.current.walkers[wi];
+          if (wk.x > 1e8) continue;
+          const d = Math.hypot(wk.x - playerLocal[0], wk.z - playerLocal[1]);
+          if (d < closestDist) {
+            closestDist = d;
+            closestIdx = wi;
+            closestX = wk.x;
+            closestZ = wk.z;
+          }
+        }
+        if (closestIdx >= 0) {
+          const glbVariant = PEDESTRIAN_GLB_VARIANTS[closestIdx % PEDESTRIAN_GLB_VARIANTS.length];
+          const npcType: NpcType =
+            glbVariant.includes('traffic_police') ? 'traffic_police'
+              : glbVariant.includes('monk') ? 'monk'
+                : glbVariant.includes('shopkeeper') ? 'shopkeeper'
+                  : glbVariant.includes('vendor') ? 'street_vendor'
+                    : glbVariant.includes('tourist') ? 'tourist'
+                      : glbVariant.includes('student') ? 'student'
+                        : glbVariant.includes('elder') ? 'elderly_resident'
+                          : 'pedestrian';
+          let trig: 'too_fast' | 'too_close' | 'horn' | 'wheelie' | 'approach' | null = null;
+          if (!gs.onFoot && playerSpeedKmh > 30 && closestDist < 8.5) trig = 'too_fast';
+          else if (!gs.onFoot && closestDist < 3.6 && playerSpeedKmh > 4) trig = 'too_close';
+          else if (hornRecent && closestDist < 9.5) trig = 'horn';
+          else if (!gs.onFoot && doingWheelie && closestDist < 10.5) trig = 'wheelie';
+          else if (playerSpeedKmh < 8 && closestDist < 5.0) trig = 'approach';
+          if (trig) {
+            const spawned = npcDialogueManager.trigger({
+              nowSec,
+              npcKey: `walker-${closestIdx}`,
+              trigger: trig,
+              npcTypes: trig === 'approach' ? [npcType, 'pedestrian'] : [npcType, 'pedestrian', 'traffic_police', 'monk'],
+              worldX: closestX,
+              worldZ: closestZ,
+            });
+            if (spawned) gs.setNpcBubble(spawned);
+          }
+        }
+      }
+      const active = npcDialogueManager.getActiveBubble(nowSec);
+      if (active !== gs.npcBubble) gs.setNpcBubble(active);
+      setFloatingBubble(active);
+    }
 
     // 2) Traffic on motorable OSM roads (each vehicle keeps its own type-matched GLB slot).
     vehicles.forEach((v, i) => {
@@ -1339,8 +1450,9 @@ export default function Life({
           v.pathId = motorPaths[v.path].id;
           path = motorPaths[v.path];
           v.dir = best.atStart ? 1 : -1;
-          // Keep continuity at the junction instead of snapping 4 m down the new road.
-          v.s = THREE.MathUtils.clamp(closestPointOnPaths([path], x, z).s, 2.5, Math.max(2.5, path.total - 2.5));
+          // Place cleanly past the junction margin so vehicles do not oscillate across endpoints.
+          const margin = Math.min(4.0, path.total * 0.25);
+          v.s = best.atStart ? margin : Math.max(margin, path.total - margin);
         } else {
           v.s = reachedEnd ? Math.max(4.2, path.total - 4.2) : 4.2;
           if (path.oneway === 0) v.dir *= -1;
@@ -1764,20 +1876,19 @@ export default function Life({
       setInstanceFade(pigHeadRef.current, i, alpha);
       setInstanceFade(pigBeakRef.current, i, alpha);
       for (let side = 0; side < 2; side++) setInstanceFade(pigWingRef.current, i * 2 + side, alpha);
-      if (pigRef.current) { D.position.set(p.x, py, p.z); D.rotation.set(peck, yaw, 0); D.scale.set(0.65, 0.55, 1.05); D.updateMatrix(); pigRef.current.setMatrixAt(i, D.matrix); }
-      if (pigHeadRef.current) { D.position.set(p.x + fx * 0.14, py + 0.08 - peck * 0.08, p.z + fz * 0.14); D.rotation.set(peck, yaw, 0); D.scale.set(0.6, 0.64, 0.65); D.updateMatrix(); pigHeadRef.current.setMatrixAt(i, D.matrix); }
+      if (pigRef.current) { D.position.set(p.x, py, p.z); D.rotation.set(peck, yaw, 0); D.scale.set(0.36, 0.31, 0.58); D.updateMatrix(); pigRef.current.setMatrixAt(i, D.matrix); }
+      if (pigHeadRef.current) { D.position.set(p.x + fx * 0.08, py + 0.045 - peck * 0.045, p.z + fz * 0.08); D.rotation.set(peck, yaw, 0); D.scale.set(0.33, 0.35, 0.36); D.updateMatrix(); pigHeadRef.current.setMatrixAt(i, D.matrix); }
       if (pigWingRef.current) for (let side = 0; side < 2; side++) {
         const sgn = side ? 1 : -1;
         const flap = airFactor > 0.05 ? Math.sin(t * 16 + p.phase) * 0.62 * airFactor : 0;
-        // Correctly rotate wing side offset along both X and Z axes!
-        D.position.set(p.x + rx * 0.11 * sgn - fx * 0.02, py + 0.025, p.z + rz * 0.11 * sgn - fz * 0.02);
+        D.position.set(p.x + rx * 0.06 * sgn - fx * 0.01, py + 0.015, p.z + rz * 0.06 * sgn - fz * 0.01);
         D.rotation.set(0, yaw, sgn * flap);
-        const wingScale = airFactor > 0.1 ? 1.15 : 0.65;
-        D.scale.set(wingScale, 0.16, 0.85);
+        const wingScale = airFactor > 0.1 ? 0.62 : 0.36;
+        D.scale.set(wingScale, 0.09, 0.48);
         D.updateMatrix();
         pigWingRef.current.setMatrixAt(i * 2 + side, D.matrix);
       }
-      if (pigBeakRef.current) { D.position.set(p.x + fx * 0.22, py + 0.065 - peck * 0.08, p.z + fz * 0.22); D.rotation.set(Math.PI / 2, yaw, 0); D.scale.setScalar(0.3); D.updateMatrix(); pigBeakRef.current.setMatrixAt(i, D.matrix); }
+      if (pigBeakRef.current) { D.position.set(p.x + fx * 0.125, py + 0.038 - peck * 0.045, p.z + fz * 0.125); D.rotation.set(Math.PI / 2, yaw, 0); D.scale.setScalar(0.17); D.updateMatrix(); pigBeakRef.current.setMatrixAt(i, D.matrix); }
     });
     if (pigRef.current) pigRef.current.instanceMatrix.needsUpdate = true;
     if (pigHeadRef.current) pigHeadRef.current.instanceMatrix.needsUpdate = true;
@@ -1833,6 +1944,20 @@ export default function Life({
           <CrosswalkMarking junction={junction} groundY={groundY} />
         </group>
       ))}
+      {floatingBubble && floatingBubble.worldX !== undefined && floatingBubble.worldZ !== undefined && (
+        <Html
+          position={[floatingBubble.worldX, groundY(floatingBubble.worldX, floatingBubble.worldZ) + 2.25, floatingBubble.worldZ]}
+          center
+          distanceFactor={24}
+          style={{ pointerEvents: 'none' }}
+        >
+          <div className={`npc-world-bubble emotion-${floatingBubble.emotion}`}>
+            <span className="npc-world-role">{floatingBubble.npcIdentity}</span>
+            <strong lang="ne">{floatingBubble.nepali}</strong>
+            <small>{floatingBubble.english}</small>
+          </div>
+        </Html>
+      )}
       {transitNotice && (
         <Html
           position={[transitNotice.x, groundY(transitNotice.x, transitNotice.z) + 3.4, transitNotice.z]}

@@ -51,7 +51,7 @@ export function fitModelToHeight(object: THREE.Object3D, targetHeight: number) {
   };
 }
 
-export type BikeVariant = 'classic' | 'red' | 'ridehail' | 'scooter';
+export type BikeVariant = 'classic' | 'red' | 'ridehail' | 'scooter' | 'tempo' | 'taxi' | 'hatchback' | 'sedan' | 'suv' | 'jeep' | 'microbus' | 'bus';
 
 const BASE_URL = '/models/yatra/';
 const loader = new GLTFLoader();
@@ -304,4 +304,12 @@ export const BIKE_VARIANT_GLB: Record<BikeVariant, string | null> = {
   red: 'motorcycle_red',
   ridehail: 'motorcycle_ridehail',
   scooter: 'scooter_white',
+  tempo: 'safa_tempo',
+  taxi: 'taxi',
+  hatchback: 'car_hatchback',
+  sedan: 'car_sedan',
+  suv: 'car_compact_ev_suv',
+  jeep: 'jeep_4x4',
+  microbus: 'microbus',
+  bus: 'bus_city_green',
 };

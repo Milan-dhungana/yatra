@@ -1,0 +1,427 @@
+{
+  "entries": [
+    {
+      "id": "ped-angry-fast",
+      "npcType": "pedestrian",
+      "npcIdentity": "Local Pedestrian",
+      "category": "angry_driving",
+      "trigger": "too_fast",
+      "emotion": "angry",
+      "nepali": "ए भाइ, बिस्तारै चलाउनुहोस्! यो बाटो हो, रेसिङ ट्र्याक होइन!",
+      "english": "Hey brother, drive slowly! This is a road, not a racing track!",
+      "cooldownSec": 14,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "ल ठिक छ, अबदेखि बिस्तारै जानुहोस् है!",
+          "followUpEnglish": "All right, go slowly from now on, okay!",
+          "followUpEmotion": "calm"
+        }
+      ]
+    },
+    {
+      "id": "ped-angry-close",
+      "npcType": "pedestrian",
+      "npcIdentity": "Local Pedestrian",
+      "category": "angry_driving",
+      "trigger": "too_close",
+      "emotion": "angry",
+      "nepali": "अलि होस पुर्‍याएर चलाउनुहोस्! बाटो हजुरको मात्र हो र?",
+      "english": "Please be more careful! Is the road only yours?",
+      "cooldownSec": 12,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "भइहाल्यो, सुरक्षित भएर चलाउनुहोस्।",
+          "followUpEnglish": "It's fine, just ride safely.",
+          "followUpEmotion": "calm"
+        }
+      ]
+    },
+    {
+      "id": "ped-horn-startle",
+      "npcType": "pedestrian",
+      "npcIdentity": "Passerby",
+      "category": "angry_driving",
+      "trigger": "horn",
+      "emotion": "startled",
+      "nepali": "अरे! यति नजिक आएर हर्न नबजाउनुहोस् न!",
+      "english": "Hey! Don't blow the horn so close to people!",
+      "cooldownSec": 14,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "ठीक छ, अलि परैबाट हर्न दिनुहोस्।",
+          "followUpEnglish": "Okay, honk from a little further back.",
+          "followUpEmotion": "calm"
+        }
+      ]
+    },
+    {
+      "id": "ped-wheelie-react",
+      "npcType": "pedestrian",
+      "npcIdentity": "Bystander",
+      "category": "environmental",
+      "trigger": "wheelie",
+      "emotion": "surprised",
+      "nepali": "ओहो! स्टन्ट त राम्रो छ, तर भीडमा नदेखाउनुहोस् है!",
+      "english": "Whoa! Nice stunt, but don't do it in a crowd!",
+      "cooldownSec": 18,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "ल ल, होसियार भएर चलाउनुहोस्।",
+          "followUpEnglish": "Alright, ride carefully!",
+          "followUpEmotion": "friendly"
+        }
+      ]
+    },
+    {
+      "id": "ped-friendly-namaste",
+      "npcType": "pedestrian",
+      "npcIdentity": "Local Resident",
+      "category": "namaste_response",
+      "trigger": "namaste",
+      "emotion": "friendly",
+      "nepali": "नमस्ते! कहाँ जान लाग्नुभएको? काठमाडौं घुम्न आउनुभएको?",
+      "english": "Namaste! Where are you heading? Visiting Kathmandu?",
+      "cooldownSec": 15,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Ask Directions",
+          "nepaliLabel": "बाटो सोध्नुहोस्",
+          "followUpNepali": "दरबार स्क्वायर र थमेल यतै नजिकै छन्। शुभ यात्रा!",
+          "followUpEnglish": "Durbar Square and Thamel are right nearby. Safe travels!",
+          "followUpEmotion": "helpful"
+        }
+      ]
+    },
+    {
+      "id": "shopkeeper-greet",
+      "npcType": "shopkeeper",
+      "npcIdentity": "Kirāna Shopkeeper",
+      "category": "shop_conversation",
+      "trigger": "approach",
+      "emotion": "friendly",
+      "nepali": "नमस्ते! के चाहियो हजुर? ताजा सामान आएको छ!",
+      "english": "Namaste! What would you like? Fresh goods just arrived!",
+      "cooldownSec": 20,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Browse Shop",
+          "nepaliLabel": "सामान हेर्नुहोस्",
+          "followUpNepali": "धन्यवाद दाइ/दिदी, फेरि आउनुहोला!",
+          "followUpEnglish": "Thank you, please visit again!",
+          "followUpEmotion": "happy"
+        }
+      ]
+    },
+    {
+      "id": "vendor-street-food",
+      "npcType": "street_vendor",
+      "npcIdentity": "Street Vendor",
+      "category": "food_ordering",
+      "trigger": "approach",
+      "emotion": "cheerful",
+      "nepali": "ताजा पानीपुरी र चटपटे छ है! चाख्नुहुन्छ?",
+      "english": "Fresh pani puri and chatpate right here! Want to try?",
+      "cooldownSec": 22,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Order Snack",
+          "nepaliLabel": "अर्डर गर्नुहोस्",
+          "followUpNepali": "ल यो लिनुहोस्, पिरो र अमिलो ठिक्क छ!",
+          "followUpEnglish": "Here you go — spicy and tangy, just right!",
+          "followUpEmotion": "happy"
+        }
+      ]
+    },
+    {
+      "id": "tea-owner-chiya",
+      "npcType": "tea_shop_owner",
+      "npcIdentity": "Chiya Pasal Owner",
+      "category": "food_ordering",
+      "trigger": "shop_interact",
+      "emotion": "warm",
+      "nepali": "तातो मसला चिया तयार छ! एक कप पिउनुहुन्छ?",
+      "english": "Fresh hot masala chiya is ready! Would you like a cup?",
+      "cooldownSec": 18,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Sip Chiya",
+          "nepaliLabel": "चिया पिउनुहोस्",
+          "followUpNepali": "मीठो छ नि है? बिस्तारै जानुहोस्!",
+          "followUpEnglish": "Tastes great, right? Ride safely!",
+          "followUpEmotion": "warm"
+        }
+      ]
+    },
+    {
+      "id": "restaurant-owner-momo",
+      "npcType": "restaurant_owner",
+      "npcIdentity": "Momo Restaurant Owner",
+      "category": "food_ordering",
+      "trigger": "approach",
+      "emotion": "friendly",
+      "nepali": "दाइ, तातो बाफिएको मोमो खानुहुन्छ? अचार पनि ताजा छ!",
+      "english": "Brother, would you like hot steamed momo? The achar is fresh too!",
+      "cooldownSec": 22,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Order Momo",
+          "nepaliLabel": "मोमो अर्डर",
+          "followUpNepali": "ल एक प्लेट मोमो तयार छ, रमाइलो गरी खानुहोस्!",
+          "followUpEnglish": "One plate of momo ready — enjoy!",
+          "followUpEmotion": "happy"
+        }
+      ]
+    },
+    {
+      "id": "tourist-landmark",
+      "npcType": "tourist",
+      "npcIdentity": "Traveller",
+      "category": "landmark_info",
+      "trigger": "approach",
+      "emotion": "curious",
+      "nepali": "यो दरबार स्क्वायर कति पुरानो हो? यहाँ फोटो खिच्न मिल्छ?",
+      "english": "How old is this Durbar Square? Can I take photographs here?",
+      "cooldownSec": 24,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Share Info",
+          "nepaliLabel": "जानकारी दिनुहोस्",
+          "followUpNepali": "धेरै धन्यवाद! काठमाडौं साँच्चै अद्भुत छ!",
+          "followUpEnglish": "Thank you so much! Kathmandu is truly amazing!",
+          "followUpEmotion": "happy"
+        }
+      ]
+    },
+    {
+      "id": "monk-cultural",
+      "npcType": "monk",
+      "npcIdentity": "Buddhist Monk",
+      "category": "cultural",
+      "trigger": "temple_interact",
+      "emotion": "peaceful",
+      "nepali": "कृपया शान्त भएर हिँड्नुहोस्। स्तूप वरिपरि घडीको दिशामा घुम्नुहोस्।",
+      "english": "Please walk peacefully. Walk clockwise around the stupa.",
+      "cooldownSec": 25,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Namaste",
+          "nepaliLabel": "नमस्ते",
+          "followUpNepali": "ॐ मणि पद्मे हुँ। हजुरको यात्रा मंगलमय होस्।",
+          "followUpEnglish": "Om Mani Padme Hum. May your journey be blessed.",
+          "followUpEmotion": "peaceful"
+        }
+      ]
+    },
+    {
+      "id": "monk-angry-disturb",
+      "npcType": "monk",
+      "npcIdentity": "Buddhist Monk",
+      "category": "angry_driving",
+      "trigger": "too_close",
+      "emotion": "concerned",
+      "nepali": "अरे, के गर्दै हुनुहुन्छ? मन्दिर प्राङ्गणमा शान्ति राख्नुहोस्!",
+      "english": "Hey, what are you doing? Please keep peace around the temple courtyard!",
+      "cooldownSec": 18,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "ठीक छ, ध्यान दिएर चलाउनुहोस्।",
+          "followUpEnglish": "It's okay, please ride mindfully.",
+          "followUpEmotion": "peaceful"
+        }
+      ]
+    },
+    {
+      "id": "temple-visitor-bell",
+      "npcType": "temple_visitor",
+      "npcIdentity": "Temple Devotee",
+      "category": "cultural",
+      "trigger": "temple_interact",
+      "emotion": "reverent",
+      "nepali": "मन्दिरको घण्ट बजाएर दियो बाल्दा मन शान्त हुन्छ।",
+      "english": "Ringing the temple bell and lighting a butter lamp brings peace.",
+      "cooldownSec": 24,
+      "responses": []
+    },
+    {
+      "id": "police-traffic-rule",
+      "npcType": "traffic_police",
+      "npcIdentity": "Kathmandu Traffic Police",
+      "category": "angry_driving",
+      "trigger": "too_fast",
+      "emotion": "authoritative",
+      "nepali": "सवारी साधन साइड लगाउनुहोस्! ट्राफिक नियम पालना गर्नुहोस्।",
+      "english": "Please move your vehicle aside! Follow traffic rules.",
+      "cooldownSec": 16,
+      "responses": [
+        {
+          "key": "N",
+          "label": "Say Sorry",
+          "nepaliLabel": "माफ गर्नुहोस्",
+          "followUpNepali": "हेल्मेट र गति सधैं ध्यानमा राख्नुहोस्। ल जानुहोस्।",
+          "followUpEnglish": "Always mind your helmet and speed. Go ahead slowly.",
+          "followUpEmotion": "authoritative"
+        }
+      ]
+    },
+    {
+      "id": "bus-driver-stop",
+      "npcType": "bus_driver",
+      "npcIdentity": "Sajha Bus Driver",
+      "category": "environmental",
+      "trigger": "horn",
+      "emotion": "busy",
+      "nepali": "अगाडि बस स्टप छ भाइ, यात्रु चढाउँदैछु — एकछिन पर्खनुहोस्!",
+      "english": "Bus stop ahead brother, boarding passengers — wait a moment!",
+      "cooldownSec": 20,
+      "responses": []
+    },
+    {
+      "id": "taxi-driver-greet",
+      "npcType": "taxi_driver",
+      "npcIdentity": "Kathmandu Taxi Driver",
+      "category": "directions",
+      "trigger": "approach",
+      "emotion": "friendly",
+      "nepali": "ट्याक्सी, ट्याक्सी! बाटो थाहा छ कि सहयोग चाहिन्छ?",
+      "english": "Taxi! Do you know the way or need directions?",
+      "cooldownSec": 22,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Ask Way",
+          "nepaliLabel": "बाटो सोध्नुहोस्",
+          "followUpNepali": "न्यू रोड हुँदै सिधै जानुहोस्, जाम कम छ अहिले।",
+          "followUpEnglish": "Go straight through New Road, traffic is lighter now.",
+          "followUpEmotion": "helpful"
+        }
+      ]
+    },
+    {
+      "id": "student-greeting",
+      "npcType": "student",
+      "npcIdentity": "College Student",
+      "category": "greeting",
+      "trigger": "approach",
+      "emotion": "cheerful",
+      "nepali": "नमस्ते दाइ! बाइक त बबाल देखिएको छ नि!",
+      "english": "Namaste! Your bike is looking awesome!",
+      "cooldownSec": 25,
+      "responses": []
+    },
+    {
+      "id": "child-excited",
+      "npcType": "child",
+      "npcIdentity": "Local Child",
+      "category": "environmental",
+      "trigger": "approach",
+      "emotion": "happy",
+      "nepali": "वाउ! रातो बाइक! म पनि ठूलो भएपछि चलाउँछु!",
+      "english": "Wow! Cool bike! I'll ride one when I grow up too!",
+      "cooldownSec": 28,
+      "responses": []
+    },
+    {
+      "id": "elderly-hospital",
+      "npcType": "elderly_resident",
+      "npcIdentity": "Elderly Resident",
+      "category": "mission_instruction",
+      "trigger": "approach",
+      "emotion": "kind",
+      "nepali": "बाबु, वीर अस्पतालतिर जाने भए मलाई पनि पुर्‍याइदिनुस् न।",
+      "english": "Child, if you are heading toward Bir Hospital, please give me a ride.",
+      "cooldownSec": 26,
+      "responses": [
+        {
+          "key": "E",
+          "label": "Help Elder",
+          "nepaliLabel": "सहयोग गर्नुहोस्",
+          "followUpNepali": "धेरै आशिर्वाद छ बाबु, बिस्तारै लैजानुहोस्।",
+          "followUpEnglish": "Many blessings, please take it gently.",
+          "followUpEmotion": "grateful"
+        }
+      ]
+    },
+    {
+      "id": "mission-customer-pickup",
+      "npcType": "mission_customer",
+      "npcIdentity": "Brother at Gate",
+      "category": "mission_instruction",
+      "trigger": "mission_pickup",
+      "emotion": "welcoming",
+      "nepali": "स्वागत छ भाइ! यो पार्सल समयमै पुर्‍याइदिनुस् है।",
+      "english": "Welcome back brother! Please deliver this parcel on time.",
+      "cooldownSec": 10,
+      "responses": []
+    },
+    {
+      "id": "delivery-customer-done",
+      "npcType": "delivery_customer",
+      "npcIdentity": "Delivery Customer",
+      "category": "delivery_conversation",
+      "trigger": "mission_complete",
+      "emotion": "happy",
+      "nepali": "तातो र समयमै ल्याइदिनुभएकोमा धन्यवाद! ल भाडा लिनुहोस्।",
+      "english": "Thank you for delivering it hot and on time! Here is your fare.",
+      "cooldownSec": 8,
+      "responses": []
+    },
+    {
+      "id": "hospital-staff-urgent",
+      "npcType": "hospital_staff",
+      "npcIdentity": "Bir Hospital Staff",
+      "category": "mission_instruction",
+      "trigger": "mission_complete",
+      "emotion": "grateful",
+      "nepali": "औषधि समयमै आइपुग्यो, धेरै धन्यवाद! बिरामीलाई ठूलो मद्दत भयो।",
+      "english": "The medicine arrived on time, thank you! It helped the patient a lot.",
+      "cooldownSec": 10,
+      "responses": []
+    },
+    {
+      "id": "market-vendor-farewell",
+      "npcType": "market_vendor",
+      "npcIdentity": "Asan Market Vendor",
+      "category": "goodbye",
+      "trigger": "goodbye",
+      "emotion": "warm",
+      "nepali": "ल हजुर, शुभ यात्रा! फेरि असन बजार आउनुहोला है!",
+      "english": "Have a safe journey! Come back to Asan Market again!",
+      "cooldownSec": 25,
+      "responses": []
+    },
+    {
+      "id": "friendly-resident-chat",
+      "npcType": "pedestrian",
+      "npcIdentity": "Kathmandu Resident",
+      "category": "friendly_conversation",
+      "trigger": "ambient",
+      "emotion": "friendly",
+      "nepali": "आज मौसम सफा छ, हिमाल पनि प्रस्ट देखिएको छ!",
+      "english": "The weather is clear today, even the Himalayas are clearly visible!",
+      "cooldownSec": 26,
+      "responses": []
+    }
+  ]
+}

@@ -148,6 +148,48 @@ class SunGlowPass extends ShaderPass {
 	}
 }
 
+// Volumetric light approximation: adds a soft radial glow around a
+// view-space light direction (light shafts cast from that direction).
+const volumetricLightFragmentShader = /* glsl */ `
+	uniform sampler2D tDiffuse;
+	uniform float lightAngle;
+	uniform float lightIntensity;
+	uniform vec3 lightColor;
+	varying vec2 vUv;
+
+	void main() {
+		vec4 col = texture2D( tDiffuse, vUv );
+		// View-space direction from the screen center.
+		vec2 d = vec2( ( vUv.x - 0.5 ) * 2.0, ( vUv.y - 0.5 ) * 2.0 );
+		float dlen = length( d );
+		if ( dlen > 1e-6 ) {
+			d = d / dlen;
+		} else {
+			d = vec2( 1.0, 0.0 );
+		}
+		vec2 l = vec2( cos( lightAngle ), sin( lightAngle ) );
+		float angle = acos( clamp( dot( d, l ), -1.0, 1.0 ) );
+		float vol = exp( -0.5 * angle * angle * 6.0 );
+		col.rgb += lightColor * vol * lightIntensity;
+		gl_FragColor = col;
+	}
+`;
+
+class VolumetricLightPass extends ShaderPass {
+	constructor() {
+		super({
+			uniforms: {
+				tDiffuse: { value: null },
+				lightAngle: { value: 0 },
+				lightIntensity: { value: 0 },
+				lightColor: { value: new THREE.Color( '#fff2d8' ) },
+			},
+			vertexShader: fullscreenVertexShader,
+			fragmentShader: volumetricLightFragmentShader,
+		});
+	}
+}
+
 export type PostFxParams = {
 	/** UnrealBloomPass strength (0 disables visible bloom). */
 	bloomStrength?: number;
@@ -171,6 +213,10 @@ export type PostFxParams = {
 	sunPosition?: THREE.Vector3;
 	/** RCAS-style adaptive sharpening strength (0 disables, ~0.25 default). */
 	sharpen?: number;
+	/** Volumetric light direction in view space, in radians. */
+	volumetricLightAngle?: number;
+	/** Volumetric light intensity (0 disables). */
+	volumetricLightIntensity?: number;
 };
 
 const DEFAULT_PARAMS = {
@@ -183,14 +229,18 @@ const DEFAULT_PARAMS = {
 	sunGlow: 0.14,
 	sunTint: '#ffdfa5',
 	sharpen: 0.25,
+	volumetricLightAngle: 0,
+	volumetricLightIntensity: 0,
 };
 
 const ZERO_SHIFT = new THREE.Vector3(0, 0, 0);
 
 /**
- * Takes over R3F's render loop (priority 1) and renders the scene once through
- * an EffectComposer chain: RenderPass -> UnrealBloomPass -> SunGlowPass
- * -> ColorGradingPass -> OutputPass.
+ * Renders the scene once through an EffectComposer chain:
+ * RenderPass -> UnrealBloomPass -> VolumetricLightPass -> SunGlowPass
+ * -> ColorGradingPass -> RcasSharpenPass -> OutputPass.
+ * The composer is rendered via a global after-effect, after R3F's own
+ * frame render, so the composited output is what shows on screen.
  */
 export function PostFX({ children, params }: { children?: ReactNode; params?: PostFxParams }) {
 	const gl = useThree((state) => state.gl);
@@ -201,7 +251,7 @@ export function PostFX({ children, params }: { children?: ReactNode; params?: Po
 	const paramsRef = useRef<PostFxParams>({});
 	paramsRef.current = params ?? {};
 
-	const { composer, bloom, glow, grading, rcas } = useMemo(() => {
+	const { composer, bloom, volumetric, glow, grading, rcas } = useMemo(() => {
 		const composer = new EffectComposer(gl);
 		composer.addPass(new RenderPass(scene, camera));
 		const bloom = new UnrealBloomPass(
@@ -213,14 +263,21 @@ export function PostFX({ children, params }: { children?: ReactNode; params?: Po
 		const glow = new SunGlowPass();
 		const grading = new ColorGradingPass();
 		const rcas = new RcasSharpenPass();
+		const volumetric = new VolumetricLightPass();
 		composer.addPass(bloom);
+		composer.addPass(volumetric);
 		composer.addPass(glow);
 		composer.addPass(grading);
 		composer.addPass(rcas);
 		composer.addPass(new OutputPass());
-		return { composer, bloom, glow, grading, rcas };
+		return { composer, bloom, volumetric, glow, grading, rcas };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [gl, scene, camera]);
+
+	// NOTE: We intentionally render composer.render() inside useFrame(..., 1)
+	// instead of global addAfterEffect(), because R3F's addAfterEffect fires on
+	// every mounted <Canvas> (such as SetupBikePreview), which caused context
+	// contention and black/flickering frames when multiple Canvases exist.
 
 	useEffect(() => {
 		composer.setPixelRatio(gl.getPixelRatio());
@@ -232,10 +289,11 @@ export function PostFX({ children, params }: { children?: ReactNode; params?: Po
 	useEffect(() => () => {
 		composer.dispose();
 		bloom.dispose();
+		volumetric.dispose();
 		glow.dispose();
 		grading.dispose();
 		rcas.dispose();
-	}, [composer, bloom, glow, grading, rcas]);
+	}, [composer, bloom, volumetric, glow, grading, rcas]);
 
 	const sunWorld = useRef(new THREE.Vector3());
 	useFrame(() => {
@@ -244,6 +302,10 @@ export function PostFX({ children, params }: { children?: ReactNode; params?: Po
 		bloom.radius = p.bloomRadius ?? DEFAULT_PARAMS.bloomRadius;
 		bloom.threshold = p.bloomThreshold ?? DEFAULT_PARAMS.bloomThreshold;
 
+		const volIntensity = p.volumetricLightIntensity ?? DEFAULT_PARAMS.volumetricLightIntensity;
+		volumetric.enabled = volIntensity > 0.001;
+		volumetric.uniforms.lightAngle.value = p.volumetricLightAngle ?? DEFAULT_PARAMS.volumetricLightAngle;
+		volumetric.uniforms.lightIntensity.value = volIntensity;
 		grading.uniforms.exposure.value = p.exposure ?? DEFAULT_PARAMS.exposure;
 		grading.uniforms.contrast.value = p.contrast ?? DEFAULT_PARAMS.contrast;
 		grading.uniforms.saturation.value = p.saturation ?? DEFAULT_PARAMS.saturation;

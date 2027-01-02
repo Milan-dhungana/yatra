@@ -193,15 +193,26 @@ export function engineSoundStart() {
   nextHorn = 5; nextBell = 11; nextDog = 3; nextBird = 1; nextCrowdTalk = 7;
 }
 
-export function engineSoundUpdate(rpm: number, throttle: number, speedMs: number, running: boolean, boost = false, braking = false) {
+export function engineSoundUpdate(
+  rpm: number,
+  throttle: number,
+  speedMs: number,
+  running: boolean,
+  boost = false,
+  braking = false,
+  profile: 'bike' | 'car' | 'bus' = 'bike',
+) {
   if (!ctx || !osc || !osc2 || !filter) return;
   const t = ctx.currentTime;
-  const f = 38 + (rpm / 8000) * 150;
-  osc.frequency.setTargetAtTime(running ? f : 30, t, 0.06);
-  osc2.frequency.setTargetAtTime(f / 2, t, 0.06);
-  if (pulseOsc) pulseOsc.frequency.setTargetAtTime(running ? Math.max(7, rpm / 120) : 0.1, t, 0.08);
-  if (intakeOsc) intakeOsc.frequency.setTargetAtTime(220 + rpm * 0.18 + Math.abs(speedMs) * 10, t, 0.08);
-  filter.frequency.setTargetAtTime(300 + (rpm / 8000) * 1400 + Math.abs(throttle) * 500, t, 0.08);
+  const pitchMul = profile === 'bus' ? 0.56 : profile === 'car' ? 0.78 : 1.0;
+  const f = (38 + (rpm / 8000) * 150) * pitchMul;
+  osc.frequency.setTargetAtTime(running ? f : 30 * pitchMul, t, 0.06);
+  osc2.frequency.setTargetAtTime(f / (profile === 'bus' ? 1.5 : 2), t, 0.06);
+  const pulseBase = profile === 'bike' ? Math.max(7, rpm / 120) : profile === 'bus' ? Math.max(5, rpm / 190) : 0.1;
+  if (pulseOsc) pulseOsc.frequency.setTargetAtTime(running ? pulseBase : 0.1, t, 0.08);
+  if (intakeOsc) intakeOsc.frequency.setTargetAtTime((220 + rpm * 0.18 + Math.abs(speedMs) * 10) * pitchMul, t, 0.08);
+  const cutoffBase = profile === 'bus' ? 210 : profile === 'car' ? 260 : 300;
+  filter.frequency.setTargetAtTime(cutoffBase + (rpm / 8000) * 1400 * pitchMul + Math.abs(throttle) * 480, t, 0.08);
   if (gain && !muted) gain.gain.setTargetAtTime(running ? 0.1 + Math.abs(throttle) * 0.09 : 0.05, t, 0.1);
   if (intakeGain) intakeGain.gain.setTargetAtTime(running && boost ? 0.035 + Math.abs(throttle) * 0.025 : 0, t, 0.12);
   if (noiseGain) noiseGain.gain.setTargetAtTime(running ? Math.min(0.12, Math.abs(speedMs) * 0.004) : 0, t, 0.15);
@@ -240,7 +251,7 @@ export function engineSoundRain(intensity: number) {
   rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.35);
 }
 
-export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud' | 'tea' | 'discover') {
+export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud' | 'tea' | 'discover' | 'pray' | 'spend') {
   if (!ctx || muted) return;
   const t = ctx.currentTime;
   const tone = (freq: number, at: number, dur: number, type: OscillatorType = 'sine', vol = 0.18) => {
@@ -254,6 +265,8 @@ export function engineSoundChime(kind: 'pickup' | 'dropoff' | 'fail' | 'thud' | 
   else if (kind === 'fail') { tone(220, 0, 0.25, 'triangle'); tone(165, 0.15, 0.3, 'triangle'); }
   else if (kind === 'discover') { tone(587, 0, 0.16); tone(784, 0.1, 0.18); tone(1047, 0.2, 0.35); }
   else if (kind === 'tea') { tone(523, 0, 0.2, 'triangle', 0.12); tone(659, 0.14, 0.28, 'triangle', 0.11); }
+  else if (kind === 'pray') { tone(396, 0, 1.1, 'sine', 0.14); tone(594, 0.08, 1.3, 'sine', 0.09); tone(792, 0.14, 1.5, 'sine', 0.06); }
+  else if (kind === 'spend') { tone(740, 0, 0.08, 'sine', 0.1); tone(988, 0.06, 0.14, 'sine', 0.1); }
   else tone(70, 0, 0.14, 'sine', 0.3); // thud
 }
 

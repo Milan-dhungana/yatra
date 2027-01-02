@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useYatraSpawn } from './yatraAssets';
 import { createKathmanduPbrSet } from './kathmanduTextures';
+import { createNepaliTinSignTexture } from './nepaliArtwork';
 
 function HeroProp({ name, x, y, z, yaw, scale = 1 }: {
   name: string; x: number; y: number; z: number; yaw: number;
@@ -84,20 +85,8 @@ function useInstances(ref: React.RefObject<THREE.InstancedMesh | null>, matrices
 }
 
 function nepaliShopSignTexture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
-  const g = c.getContext('2d')!;
-  const titles = ['किराना पसल', 'चिया घर', 'नेवारी खाजा'];
-  const title = titles[Math.floor(Math.random() * titles.length)];
-  g.fillStyle = '#24493e'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = 'rgba(255,245,220,0.06)';
-  for (let i = 0; i < 60; i++) g.fillRect((i * 19) % 512, (i * 37) % 256, 18, 2);
-  g.fillStyle = '#9d3f2b'; g.fillRect(0, 0, c.width, 22);
-  g.strokeStyle = '#e7bd69'; g.lineWidth = 10; g.strokeRect(10, 10, 492, 236);
-  g.fillStyle = '#f4e5c3'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = 'bold 74px "Tiro Devanagari Hindi", "Noto Sans Devanagari", sans-serif'; g.fillText(title, 256, 108);
-  g.fillStyle = '#e8bd6c'; g.font = 'bold 26px "Mukta", Arial, sans-serif'; g.fillText('TEA · GROCERIES · MOMO', 256, 192);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return t;
+  const pick = (['momo', 'shop', 'heritage'] as const)[Math.floor(Math.random() * 3)];
+  return createNepaliTinSignTexture(pick);
 }
 
 export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY, collides, widthOf, dusk, polesRef, teaStallsRef, lowPower = false }: {
@@ -129,6 +118,26 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
     const propClear = (x: number, z: number, r: number, checkBuildings = true) =>
       (!checkBuildings || !collides(x, z, r)) &&
       heroProps.every((p) => Math.hypot(p.x - x, p.z - z) > p.radius + r);
+    // Guarantee no roadside shop/house ever sits inside ANY nearby road carriageway.
+    const clearOfAllRoads = (x: number, z: number, extraPad = 0.8) => {
+      for (const rd of orderedRoads) {
+        if (/footway|path|cycleway|steps/.test(rd.tags?.highway ?? '')) continue;
+        const pts = rd.geometry ?? [];
+        const half = widthOf(rd) / 2 + extraPad;
+        const halfSq = half * half;
+        for (let k = 1; k < pts.length; k++) {
+          const [ax, az] = toLocal(pts[k - 1].lon, pts[k - 1].lat);
+          const [bx, bz] = toLocal(pts[k].lon, pts[k].lat);
+          const vx = bx - ax, vz = bz - az;
+          const lenSq = vx * vx + vz * vz;
+          const t = lenSq > 0.001 ? THREE.MathUtils.clamp(((x - ax) * vx + (z - az) * vz) / lenSq, 0, 1) : 0;
+          const d2 = (x - (ax + vx * t)) ** 2 + (z - (az + vz * t)) ** 2;
+          if (d2 < halfSq) return false;
+        }
+      }
+      return true;
+    };
+    let roadsideHouseCount = 0;
     const dummyAt = (x: number, z: number, y: number, yaw: number, sx = 1, sy = 1, sz = 1, rx = 0) => {
       dummy.position.set(x, y, z); dummy.rotation.set(rx, yaw, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix();
       return dummy.matrix.clone();
@@ -226,51 +235,78 @@ export default function StreetKit({ roads, focus, detailRadius, toLocal, groundY
             if (!collides(px, pz, 0.5)) bollardM.push(dummyAt(px, pz, groundY(px, pz) + 0.4, 0));
           }
         }
-        // roadside stall (counter + canopy, upgraded to GLB tea_stall/fruit_cart near camera)
-        if (len > 18 && h > 0.86) {
-          const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, side * (w / 2 + 1.2));
-          if (!collides(px, pz, 1.2) && !nearJunction(px, pz, 8)) {
+        // Diverse Nepali roadside shops & stalls — strictly behind the kerb and clear of ALL roads!
+        if (len > 14 && h > 0.38) {
+          const shopSide = h > 0.68 ? side : -side;
+          const [px, pz] = edge(ax + dx * 0.5, az + dz * 0.5, shopSide * (w / 2 + 2.85));
+          if (!nearJunction(px, pz, 8) && clearOfAllRoads(px, pz, 1.35)) {
             const gy = groundY(px, pz);
-            const faceYaw = faceYawOf(nx, nz, side);
-                const near = Math.hypot(px - focus.x, pz - focus.z) < 95;
-                if (near && teaCount < (lowPower ? 2 : 8) && hash01(road.id * 5 + i) > 0.35) {
-              const stallPool = ['nepal_light_chiya_pasal', 'nepal_light_momo_restaurant', 'nepal_light_kirana_pasal', 'nepal_light_tarkari_pasal', 'nepal_light_bakery', 'nepal_light_mobile_shop', 'nepal_light_hardware_shop'];
+            const faceYaw = faceYawOf(nx, nz, shopSide);
+            const near = Math.hypot(px - focus.x, pz - focus.z) < 115;
+            if (near && teaCount < (lowPower ? 5 : 18)) {
+              const stallPool = [
+                'chiya_pasal',
+                'momo_stall',
+                'kirana_pasal',
+                'newari_khaja_ghar',
+                'barber_shop',
+                'tailoring_shop',
+                'pottery_shop',
+                'mobile_repair_stall',
+                'brass_metalwork_workshop',
+                'tea_stall',
+                'paan_kiosk',
+              ];
               const stallName = stallPool[Math.floor(hash01(road.id * 13 + i * 3) * stallPool.length)];
-              const r = stallName.endsWith('pasal') || stallName === 'newari_khaja_ghar' ? 2.0 : 1.6;
+              const r = 1.9;
               if (propClear(px, pz, r)) {
                 heroProps.push({ key: `tea-${road.id}-${i}`, name: stallName, x: px, y: gy, z: pz, yaw: faceYaw, radius: r });
-                if (vendorCount < (lowPower ? 2 : 8)) {
-                  const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
-                  if (propClear(vx, vz, 0.55)) {
-                    const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'nepal_light_street_vendor' : 'nepal_light_shopkeeper';
+                if (vendorCount < (lowPower ? 2 : 8) && hash01(road.id * 7 + i) > 0.45) {
+                  const vx = px + (dx / len) * 2.4, vz = pz + (dz / len) * 2.4;
+                  if (propClear(vx, vz, 0.55) && clearOfAllRoads(vx, vz, 0.9)) {
+                    const vendorName = hash01(road.id * 31 + i) > 0.5 ? 'person_vendor_woman' : 'person_office';
                     heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
                     vendorCount++;
                   }
                 }
-                teaStalls.push({ x: px, z: pz });
+                if (stallName === 'chiya_pasal' || stallName === 'tea_stall') teaStalls.push({ x: px, z: pz });
                 teaCount++;
-              } else if (propClear(px, pz, 1.1)) {
-                stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
-                stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
-                stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
               }
-            } else if (near && fruitCount < (lowPower ? 1 : 7) && hash01(road.id * 9 + i) > 0.42 && propClear(px, pz, 1.6)) {
-              const cartName = hash01(road.id * 19 + i) > 0.5 ? 'vegetable_vendor_cart' : 'fruit_cart';
-              heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw, radius: 1.6 });
-              if (vendorCount < (lowPower ? 2 : 8)) {
-                const vx = px + (dx / len) * 2.6, vz = pz + (dz / len) * 2.6;
-                if (propClear(vx, vz, 0.55)) {
-                  const vendorName = cartName === 'vegetable_vendor_cart' ? 'nepal_light_street_vendor' : 'nepal_light_shopkeeper';
-                  heroProps.push({ key: `vendor-${road.id}-${i}`, name: vendorName, x: vx, y: groundY(vx, vz), z: vz, yaw: faceYaw, radius: 0.55 });
-                  vendorCount++;
-                }
-              }
+            } else if (near && fruitCount < (lowPower ? 2 : 9) && propClear(px, pz, 1.45)) {
+              const cartPool = ['vegetable_vendor_cart', 'fruit_cart', 'street_food_cart', 'chiya_cart'];
+              const cartName = cartPool[Math.floor(hash01(road.id * 19 + i) * cartPool.length)];
+              heroProps.push({ key: `fruit-${road.id}-${i}`, name: cartName, x: px, y: gy, z: pz, yaw: faceYaw, radius: 1.45 });
               fruitCount++;
-            } else if (propClear(px, pz, 1.1)) {
-              stallCounterM.push(dummyAt(px, pz, gy + 0.55, yaw));
-              stallCanopyM.push(dummyAt(px, pz, gy + 2.35, yaw, 1, 1, 1, 0.12));
-              stallCanopyColors.push(['#c8543a', '#3a6ea8', '#4d8a4a', '#d8a03a'][Math.floor(hash01(road.id * 3 + i) * 4) % 4]);
             }
+          }
+        }
+        // Fill genuinely empty roadside stretches (no OSM building within 5.5 m) with diverse
+        // Kathmandu house GLBs placed strictly off ALL roads and sidewalks.
+        if (len > 20 && roadsideHouseCount < (lowPower ? 6 : 16) && Math.hypot(mx - focus.x, mz - focus.z) < 125) {
+          for (const hSide of [1, -1]) {
+            if (roadsideHouseCount >= (lowPower ? 6 : 16)) break;
+            const [hx, hz] = edge(ax + dx * 0.45, az + dz * 0.45, hSide * (w / 2 + 6.4));
+            if (nearJunction(hx, hz, 12) || !clearOfAllRoads(hx, hz, 3.2)) continue;
+            if (collides(hx, hz, 5.2)) continue; // keep real OSM buildings untouched
+            if (!heroProps.every((p) => Math.hypot(p.x - hx, p.z - hz) > p.radius + 4.4)) continue;
+            const housePool = [
+              'house_newari_3floor',
+              'house_newari_shop',
+              'house_newari_tall',
+              'house_modern_yellow',
+              'house_modern_pink',
+              'house_modern_teal',
+              'house_modern_white',
+              'colorful_mixed_use_building',
+              'commercial_midrise_shopfront',
+              'concrete_frame_house_4storey',
+              'townhouse_2storey',
+              'potter_house_brick',
+              'brick_apartment_outer_stairs',
+            ];
+            const houseName = housePool[Math.floor(hash01(road.id * 29 + i * 11 + (hSide > 0 ? 7 : 3)) * housePool.length)];
+            heroProps.push({ key: `rhouse-${road.id}-${i}-${hSide}`, name: houseName, x: hx, y: groundY(hx, hz), z: hz, yaw: faceYawOf(nx, nz, hSide), radius: 4.2 });
+            roadsideHouseCount++;
           }
         }
         // Overhead prayer flags spanning the alley: ground-mounted posts at

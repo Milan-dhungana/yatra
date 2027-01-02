@@ -30,8 +30,7 @@ type Profile = {
   webp?: { file: string; contrast: number };
 };
 
-const LOW_POWER = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-const SIZE = LOW_POWER ? 256 : 512;
+const SIZE = 256;
 const BASE = '/textures/kathmandu/';
 
 const PROFILES: Record<ProfileKey, Profile> = {

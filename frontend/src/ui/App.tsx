@@ -6,8 +6,12 @@ import MapExperience from '../game/MapExperience';
 import BikeModel from '../game/BikeModel';
 import { engineSoundSpeakDialogue, engineSoundStart, setEngineMuted } from '../game/engineSound';
 import type { BikeVariant } from '../game/yatraAssets';
+import { getVehicleSpec } from '../game/vehicles';
+import { getMission } from '../game/missions';
 
 const WorldMapPanel = lazy(() => import('./WorldMapPanel'));
+const GaragePanel = lazy(() => import('./GaragePanel'));
+const MissionsPanel = lazy(() => import('./MissionsPanel'));
 
 function ControlButton({ label, action, children }: { label: string; action: 'forward' | 'back' | 'left' | 'right' | 'boost' | 'wheelie' | 'brake'; children: string }) {
   return <button
@@ -94,13 +98,23 @@ export default function App() {
   const bikeVariant = useGame((s) => s.bikeVariant);
   const photoMode = useGame((s) => s.photoMode);
   const photoFocal = useGame((s) => s.photoFocal);
+  const photoZoom = useGame((s) => s.photoZoom);
+  const photoHeight = useGame((s) => s.photoHeight);
+  const photoHideHud = useGame((s) => s.photoHideHud);
   const photoFilter = useGame((s) => s.photoFilter);
+  const gear = useGame((s) => s.gear);
+  const fuelPct = useGame((s) => s.fuelPct);
+  const npr = useGame((s) => s.npr);
+  const headlightsOn = useGame((s) => s.headlightsOn);
+  const turnSignal = useGame((s) => s.turnSignal);
   const discoveredLandmarks = useGame((s) => s.discoveredLandmarks);
   const discoveryToast = useGame((s) => s.discoveryToast);
   const clearDiscoveryToast = useGame((s) => s.clearDiscoveryToast);
   const xp = useGame((s) => s.xp);
   const interactionPrompt = useGame((s) => s.interactionPrompt);
   const dialogue = useGame((s) => s.dialogue);
+  const npcBubble = useGame((s) => s.npcBubble);
+  const respondToNpc = useGame((s) => s.respondToNpc);
   const advanceDialogue = useGame((s) => s.advanceDialogue);
   const closeDialogue = useGame((s) => s.closeDialogue);
   const destinationId = useGame((s) => s.destinationId);
@@ -118,13 +132,15 @@ export default function App() {
   const deliveryTarget = useGame((s) => s.deliveryTarget);
   const deliveryTargetLabel = useGame((s) => s.deliveryTargetLabel);
   const deliveryItem = useGame((s) => s.deliveryItem);
+  const activeMissionId = useGame((s) => s.activeMissionId);
   const deliveryTimeLeft = useGame((s) => s.deliveryTimeLeft);
   const deliveryScore = useGame((s) => s.deliveryScore);
   const deliveryCompleted = useGame((s) => s.deliveryCompleted);
-  const startOrder = useGame((s) => s.startOrder);
   const setDeliveryIdle = useGame((s) => s.setDeliveryIdle);
   const [soundOn, setSoundOn] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showDelivery, setShowDelivery] = useState(false);
   const [pauseTab, setPauseTab] = useState<'main' | 'yatra' | 'credits'>('main');
@@ -137,7 +153,12 @@ export default function App() {
   const setBikeVariant = useGame((s) => s.setBikeVariant);
   const setPhotoMode = useGame((s) => s.setPhotoMode);
   const setPhotoFocal = useGame((s) => s.setPhotoFocal);
+  const setPhotoZoom = useGame((s) => s.setPhotoZoom);
+  const setPhotoHeight = useGame((s) => s.setPhotoHeight);
+  const setPhotoHideHud = useGame((s) => s.setPhotoHideHud);
   const setPhotoFilter = useGame((s) => s.setPhotoFilter);
+  const resetNewGame = useGame((s) => s.resetNewGame);
+  const activeVehicle = getVehicleSpec(bikeVariant);
   const setDestination = useGame((s) => s.setDestination);
   const setCity = useGame((s) => s.setCity);
   const setPaused = useGame((s) => s.setPaused);
@@ -386,6 +407,7 @@ export default function App() {
             <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>WEATHER</span>
               <select className="game-action" value={weather} onChange={(e) => setWeather(e.target.value as Weather)}>
                 <option value="clear">Clear</option>
+                <option value="cloudy">Cloudy</option>
                 <option value="haze">Haze</option>
                 <option value="rain">Rain</option>
                 <option value="fog">Fog</option>
@@ -395,29 +417,25 @@ export default function App() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
             <label style={{ display: 'grid', gap: '4px' }}><span style={{ fontSize: '10px', opacity: 0.7 }}>LIGHTING</span>
               <select className="game-action" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+                <option value="sunrise">Sunrise</option>
                 <option value="morning">Morning</option>
+                <option value="afternoon">Afternoon</option>
                 <option value="golden">Golden</option>
                 <option value="dusk">Dusk</option>
+                <option value="night">Night</option>
               </select>
             </label>
             <button className="game-action" style={{ alignSelf: 'end' }} onClick={() => setAutoTimeCycle(!autoTimeCycle)}>{autoTimeCycle ? 'Cycle: On' : 'Cycle: Off'}</button>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <button className="game-action" onClick={() => { setGarageOpen(true); setPaused(true); setMenuOpen(false); }}>Garage (12)</button>
+            <button className="game-action" onClick={() => { setMissionsOpen(true); setPaused(true); setMenuOpen(false); }}>Missions</button>
             <button className="game-action" onClick={() => { cycleCamera(); }}>{cameraLabel}</button>
             <button className="game-action" disabled={onFoot && !canMountBike} onClick={() => { gameEvents.dismountToggle = true; setMenuOpen(false); }}>{onFoot ? 'Mount (E)' : 'Walk (E)'}</button>
             <button className="game-action" onClick={() => { setPhotoMode(true); setMenuOpen(false); }}>Photo (P)</button>
-            <button className="game-action" onClick={() => {
-              const next = !showDelivery;
-              setShowDelivery(next);
-              if (next && deliveryPhase === 'idle') {
-                startOrder(0, [85.30843, 27.7041], 'Kathmandu Durbar Square', 'Steamed momos ×8');
-              } else if (!next) {
-                setDeliveryIdle();
-              }
-            }}>{showDelivery ? 'Hide Job' : 'Delivery'}</button>
+            <button className="game-action" onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? 'Sound: On' : 'Muted'}</button>
           </div>
-          <button className="game-action" onClick={() => { const v = !soundOn; setSoundOn(v); setEngineMuted(!v); engineSoundStart(); }}>{soundOn ? 'Sound: On' : 'Sound: Muted'}</button>
-          <div style={{ fontSize: '10px', opacity: 0.75, textAlign: 'center', paddingTop: '2px' }}>{discoveredLandmarks.length} found · {xp} XP · {deliveryCompleted} delivered</div>
+          <div style={{ fontSize: '10px', opacity: 0.8, textAlign: 'center', paddingTop: '2px' }}>NPR {npr.toLocaleString()} · {discoveredLandmarks.length} found · {xp} XP</div>
         </aside>
       )}
       {!immersiveRide && <section className="left-rail real-navigation" aria-label="Road navigation">
@@ -434,9 +452,47 @@ export default function App() {
         <button className="camera-switch" onClick={() => setCamera(camera === 'follow' ? 'first' : 'follow')}><span>◎</span><span><small>CHASE CAMERA</small><b>{camera === 'follow' ? 'Wide view' : 'Street view'}</b></span></button>
       </div>}
       {immersiveRide && !photoMode && <>
-        <section className="world-help" aria-label="Driving controls" style={{ top: 'auto', bottom: '18px', width: 'auto', maxWidth: 'min(560px, calc(100vw - 440px))', padding: '7px 14px', fontSize: '10.5px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
-          <span><b>W/S</b> move · <b>A/D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>F</b> wheelie · <b>H</b> horn · <b>E</b> {onFoot ? 'mount' : 'walk'} · <b>C</b> {cameraLabel} · <b>P</b> photo · <b>M</b> map</span>
+        <section className="world-help" aria-label="Driving controls" style={{ top: 'auto', bottom: '18px', width: 'auto', maxWidth: 'min(700px, calc(100vw - 440px))', padding: '7px 14px', fontSize: '10.5px', background: 'rgba(20,19,18,.72)', zIndex: 4 }}>
+          <span><b>W/S</b> drive · <b>A/D</b> steer · <b>Shift</b> boost · <b>Space</b> brake · <b>L</b> lights · <b>Z/X</b> signal · <b>H</b> horn · <b>N</b> namaste/sorry · <b>E</b> {onFoot ? 'mount' : 'walk'} · <b>C</b> {cameraLabel} · <b>P</b> photo · <b>M</b> map</span>
         </section>
+        {npcBubble && (
+          <aside className={`npc-hud-bubble emotion-${npcBubble.emotion}`} role="status" aria-live="polite">
+            <div className="npc-hud-head">
+              <b>{npcBubble.npcIdentity}</b>
+              <span className="npc-emotion-tag">{npcBubble.emotion}</span>
+            </div>
+            <p className="npc-hud-ne" lang="ne">{npcBubble.nepali}</p>
+            <p className="npc-hud-en">{npcBubble.english}</p>
+            {npcBubble.responses.length > 0 && (
+              <div className="npc-hud-actions">
+                {npcBubble.responses.map((r) => (
+                  <button key={r.key} type="button" onClick={() => respondToNpc(r.key)}>
+                    <kbd>{r.key}</kbd> {r.label} · <span lang="ne">{r.nepaliLabel}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        )}
+        <div className="hud-telemetry-pills" aria-live="polite">
+          <div className="hud-pill-row">
+            <span className="hud-chip">NPR {npr.toLocaleString()}</span>
+            <span className="hud-chip">{activeVehicle.name}</span>
+          </div>
+          {!onFoot && (
+            <div className="hud-pill-row">
+              <span className={turnSignal === 'left' ? 'hud-chip active-light' : 'hud-chip'}>←</span>
+              <span className={headlightsOn || timeOfDay === 'dusk' || timeOfDay === 'night' ? 'hud-chip active-light' : 'hud-chip'}>💡</span>
+              <span className={turnSignal === 'right' ? 'hud-chip active-light' : 'hud-chip'}>→</span>
+              <span className="hud-chip gear">{gear}</span>
+              <div className="hud-fuel" title="Fuel level">
+                <span>⛽</span>
+                <div className="hud-fuel-track"><i className={fuelPct < 20 ? 'low' : ''} style={{ width: `${Math.max(2, fuelPct)}%` }} /></div>
+                <b>{Math.round(fuelPct)}%</b>
+              </div>
+            </div>
+          )}
+        </div>
         {interactionPrompt && <button
           className="game-action"
           style={{ position: 'fixed', bottom: '150px', left: '50%', transform: 'translateX(-50%)', zIndex: 6, background: 'rgba(20,19,18,.88)', borderColor: 'rgba(241,184,107,.8)', color: '#ffe8bd', fontWeight: 600 }}
@@ -470,7 +526,7 @@ export default function App() {
           <div style={{ fontSize: '15px', fontWeight: 700 }}>{discoveryToast.name}</div>
           <div style={{ fontSize: '11px', color: '#d7cdb9' }}>{discoveryToast.subtitle}</div>
         </div>}
-        {isKathmanduWorld && showDelivery && <section className="delivery-card" style={{ left: '22px', top: '18px', transform: 'none', width: '320px' }} aria-label="Food delivery order">
+        {isKathmanduWorld && showDelivery && <section className="delivery-card" style={{ left: '22px', top: '68px', transform: 'none', width: '320px' }} aria-label="Food delivery order">
           <div className="delivery-head">
             <span className="delivery-badge">{deliveryPhase === 'delivering' ? '🍜' : deliveryPhase === 'failed' ? '⌛' : '🛵'}</span>
             <div>
@@ -479,11 +535,15 @@ export default function App() {
             </div>
             <button className="delivery-sound" aria-label="Close delivery card" onClick={() => { setShowDelivery(false); setDeliveryIdle(); }}>×</button>
           </div>
-          {deliveryPhase === 'delivering' && <div className="delivery-timer">
-            <div className="delivery-timer-bar" style={{ width: `${Math.min(100, (deliveryTimeLeft / 180) * 100)}%`, background: deliveryTimeLeft < 15 ? '#e0483a' : '#e8a33a' }} />
-            <span>{Math.floor(deliveryTimeLeft / 60)}:{String(deliveryTimeLeft % 60).padStart(2, '0')}</span>
-          </div>}
-          {deliveryPhase === 'failed' && <button className="delivery-next" onClick={() => setDeliveryIdle()}>Next order →</button>}
+          {deliveryPhase === 'delivering' && (() => {
+            const limit = Math.max(1, getMission(activeMissionId).timeLimitSec);
+            return <div className="delivery-timer">
+              <div className="delivery-timer-bar" style={{ width: `${Math.min(100, (deliveryTimeLeft / limit) * 100)}%`, background: deliveryTimeLeft < 15 ? '#e0483a' : '#e8a33a' }} />
+              <span>{Math.floor(deliveryTimeLeft / 60)}:{String(deliveryTimeLeft % 60).padStart(2, '0')}</span>
+            </div>;
+          })()}
+          {deliveryPhase === 'failed' && <button className="delivery-next" onClick={() => { setDeliveryIdle(); setMissionsOpen(true); }}>Pick mission →</button>}
+          {deliveryPhase === 'idle' && <button className="delivery-next" onClick={() => setMissionsOpen(true)}>Choose mission →</button>}
           <div className="delivery-score"><span>Score <b>{deliveryScore}</b></span><span>{deliveryCompleted} delivered</span><span>{discoveredLandmarks.length} found · <b>{xp} XP</b></span></div>
         </section>}
         <section className="world-location-card">
@@ -510,18 +570,24 @@ export default function App() {
         </div>
         <div className="world-attribution">© OpenStreetMap · ODbL · Copernicus DEM · Heights mostly estimated</div>
       </>}
-      {immersiveRide && photoMode && <div
+      {immersiveRide && photoMode && !photoHideHud && <div
         role="toolbar"
         aria-label="Photo mode controls"
-        style={{ position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', zIndex: 10, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', background: 'rgba(18,17,15,.88)', border: '1px solid rgba(241,184,107,.55)', color: '#f4ead9', fontSize: '12px' }}
+        style={{ position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', zIndex: 10, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', background: 'rgba(18,17,15,.88)', border: '1px solid rgba(241,184,107,.55)', color: '#f4ead9', fontSize: '12px', maxWidth: '96vw' }}
       >
-        <span><b>Photo Mode</b> · Drag to orbit · Scroll to zoom</span>
+        <span><b>Photo Mode</b></span>
         <select className="game-action" aria-label="Focal length" value={photoFocal} onChange={(e) => setPhotoFocal(Number(e.target.value))}>
           <option value={28}>28° Tele</option>
-          <option value={45}>45° Standard</option>
+          <option value={45}>45° Std</option>
           <option value={65}>65° Wide</option>
           <option value={80}>80° Ultra</option>
         </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px' }}>Zoom
+          <input type="range" min={0.6} max={2.5} step={0.1} value={photoZoom} onChange={(e) => setPhotoZoom(Number(e.target.value))} style={{ width: '64px' }} />
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px' }}>Height
+          <input type="range" min={0.4} max={4.5} step={0.1} value={photoHeight} onChange={(e) => setPhotoHeight(Number(e.target.value))} style={{ width: '64px' }} />
+        </label>
         <select className="game-action" aria-label="Photo filter" value={photoFilter} onChange={(e) => setPhotoFilter(e.target.value as PhotoFilter)}>
           <option value="none">Natural</option>
           <option value="warm">Warm</option>
@@ -530,14 +596,34 @@ export default function App() {
           <option value="noir">Noir</option>
         </select>
         <select className="game-action" aria-label="Lighting preset" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+          <option value="sunrise">Sunrise</option>
           <option value="morning">Morning</option>
+          <option value="afternoon">Afternoon</option>
           <option value="golden">Golden</option>
           <option value="dusk">Dusk</option>
+          <option value="night">Night</option>
         </select>
+        <select className="game-action" aria-label="Weather preset" value={weather} onChange={(e) => setWeather(e.target.value as Weather)}>
+          <option value="clear">Clear</option>
+          <option value="cloudy">Cloudy</option>
+          <option value="haze">Haze</option>
+          <option value="rain">Rain</option>
+          <option value="fog">Fog</option>
+        </select>
+        <button className="game-action" onClick={() => setPhotoHideHud(true)}>Hide UI</button>
         <button className="game-action" style={{ background: '#c97a2b', color: '#fff', fontWeight: 700 }} onClick={() => gameEvents.capturePhoto?.(photoFilter)}>Capture PNG</button>
         <button className="game-action" onClick={() => setPhotoMode(false)}>Exit <kbd>P</kbd></button>
       </div>}
+      {immersiveRide && photoMode && photoHideHud && (
+        <button
+          className="game-action"
+          style={{ position: 'fixed', top: '14px', right: '14px', zIndex: 10, opacity: 0.45 }}
+          onClick={() => setPhotoHideHud(false)}
+        >Show UI</button>
+      )}
       {mapOpen && immersiveRide && <Suspense fallback={<div className="world-loading">LOADING MAP…</div>}><WorldMapPanel cityId={cityId} playerPosition={playerPosition} destinationId={destinationId} onClose={() => { setMapOpen(false); setPaused(false); }} onStartHere={(id) => { setDestination(id); setMapOpen(false); setPaused(false); }} /></Suspense>}
+      {garageOpen && <Suspense fallback={<div className="world-loading">LOADING GARAGE…</div>}><GaragePanel onClose={() => { setGarageOpen(false); }} /></Suspense>}
+      {missionsOpen && <Suspense fallback={<div className="world-loading">LOADING MISSIONS…</div>}><MissionsPanel onClose={() => { setMissionsOpen(false); }} onMissionStarted={() => { setMissionsOpen(false); setShowDelivery(true); setPaused(false); }} /></Suspense>}
       {!photoMode && <div className="mobile-controls" aria-label="Touch driving controls">
         <div className="steer-controls"><ControlButton label="Steer left" action="left">‹</ControlButton><ControlButton label="Steer right" action="right">›</ControlButton></div>
         <div className="drive-controls"><ControlButton label="Brake" action="brake">−</ControlButton><ControlButton label="Boost" action="boost">⇧</ControlButton><ControlButton label="Wheelie" action="wheelie">↑</ControlButton><ControlButton label="Throttle" action="forward">＋</ControlButton></div>
@@ -552,9 +638,13 @@ export default function App() {
 
             {pauseTab === 'main' && (
               <>
-                <button className="yp-keep-btn" onClick={() => setPaused(false)}>Keep riding</button>
+                <button className="yp-keep-btn" onClick={() => setPaused(false)}>Continue</button>
 
                 <div className="yp-actions">
+                  <button className="yp-row-btn" onClick={() => setGarageOpen(true)}>
+                    <span>Garage · <span className="yp-dev">ग्यारेज</span></span>
+                    <small>{activeVehicle.name}</small>
+                  </button>
                   {immersiveRide && (
                     <button className="yp-row-btn" onClick={() => setMapOpen(true)}>
                       <span>Map: where to?</span>
@@ -563,13 +653,7 @@ export default function App() {
                   )}
                   <button
                     className="yp-row-btn"
-                    onClick={() => {
-                      setShowDelivery(true);
-                      if (deliveryPhase === 'idle') {
-                        startOrder(0, [85.30843, 27.7041], 'Kathmandu Durbar Square', 'Steamed momos ×8');
-                      }
-                      setPaused(false);
-                    }}
+                    onClick={() => setMissionsOpen(true)}
                   >
                     <span>Missions · <span className="yp-dev">मिसन</span></span>
                     {deliveryCompleted > 0 && <small>{deliveryCompleted} done</small>}
@@ -586,7 +670,10 @@ export default function App() {
                   </button>
                   <button className="yp-row-btn" onClick={() => setPauseTab('yatra')}>
                     <span>My Yatra</span>
-                    <small>{xp} XP</small>
+                    <small>NPR {npr.toLocaleString()} · {xp} XP</small>
+                  </button>
+                  <button className="yp-row-btn" onClick={() => { if (window.confirm('Start a new game? This resets NPR, XP, unlocked vehicles, and discoveries.')) resetNewGame(); }}>
+                    <span>New Game</span>
                   </button>
                   <button className="yp-row-btn" onClick={() => setPauseTab('credits')}>
                     <span>About &amp; Credits</span>
@@ -639,7 +726,7 @@ export default function App() {
                 </div>
 
                 <div className="yp-section">
-                  <h3>Motorcycle</h3>
+                  <h3>Vehicle</h3>
                   <div className="yp-card-grid yp-cols-4">
                     {bikeChoices.map((b) => (
                       <button
@@ -656,6 +743,10 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                  <button className="yp-row-btn" style={{ marginTop: '8px' }} onClick={() => setGarageOpen(true)}>
+                    <span>Open full Garage (Cars, SUVs, Tempo, Bus)</span>
+                    <small>{activeVehicle.name}</small>
+                  </button>
                 </div>
 
                 <div className="yp-section">
@@ -671,12 +762,16 @@ export default function App() {
                   <h3>Atmosphere &amp; Sound</h3>
                   <div className="yp-inline-controls">
                     <select aria-label="Lighting" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}>
+                      <option value="sunrise">Sunrise</option>
                       <option value="morning">Morning</option>
+                      <option value="afternoon">Afternoon</option>
                       <option value="golden">Golden hour</option>
                       <option value="dusk">Dusk</option>
+                      <option value="night">Night</option>
                     </select>
                     <select aria-label="Weather" value={weather} onChange={(e) => setWeather(e.target.value as Weather)}>
                       <option value="clear">Clear</option>
+                      <option value="cloudy">Cloudy</option>
                       <option value="haze">Haze</option>
                       <option value="rain">Rain</option>
                       <option value="fog">Fog</option>

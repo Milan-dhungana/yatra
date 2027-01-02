@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import { useYatraSpawn } from './yatraAssets';
 import { createKathmanduPbrSet, type PbrTextureSet } from './kathmanduTextures';
+import { createCarvedWoodLatticeTexture, createPrayerFlagTexture } from './nepaliArtwork';
 
 // Realistic temple models placed at real OpenStreetMap landmark coordinates.
 // Procedural fallback temples share our seamless Kathmandu PBR brick, plaster,
@@ -90,6 +91,8 @@ export function ShikharaTemple() {
 
 export function StupaModel() {
   const flagColors = ['#3a6fd8', '#e8e8e8', '#d03a3a', '#3a9e4f', '#e8c33a'];
+  const flagTextures = useMemo(() => flagColors.map((c) => createPrayerFlagTexture(c)), []);
+  useEffect(() => () => { flagTextures.forEach((t) => t.dispose()); }, [flagTextures]);
   return (
     <group>
       {[0, 1, 2].map((s) => (
@@ -116,7 +119,7 @@ export function StupaModel() {
               return (
                 <mesh key={i} position={[ex * t, 6.6 - t * 4.9 - sag, ez * t]} rotation={[0, -a + Math.PI / 2, 0.25]}>
                   <planeGeometry args={[0.55, 0.42]} />
-                  <meshStandardMaterial color={flagColors[(i + corner) % 5]} side={THREE.DoubleSide} roughness={0.9} />
+                  <meshStandardMaterial map={flagTextures[(i + corner) % 5]} side={THREE.DoubleSide} roughness={0.9} />
                 </mesh>
               );
             })}
@@ -132,6 +135,8 @@ export function StupaModel() {
 // building is suppressed there so this model replaces it (collision retained).
 export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY: (x: number, z: number) => number }) {
   const pbr = useTemplePbr();
+  const latticeTex = useMemo(createCarvedWoodLatticeTexture, []);
+  useEffect(() => () => latticeTex.dispose(), [latticeTex]);
   const tiers = [0, 1, 2, 3, 4];
   return (
     <group position={[x, groundY(x, z), z]} rotation={[0, 1.9, 0]}>
@@ -159,11 +164,11 @@ export function DurbarPagoda({ x, z, groundY }: { x: number; z: number; groundY:
               <boxGeometry args={[bodyW, 2.5, bodyW]} />
               <meshStandardMaterial map={pbr.brick.map} normalMap={pbr.brick.normalMap} roughnessMap={pbr.brick.roughnessMap} color={t % 2 ? '#c47558' : '#b2654a'} roughness={1} />
             </mesh>
-            {/* carved dark window insets on the front face */}
+            {/* carved San Jhya lattice window insets on the front face */}
             {[-0.28, 0, 0.28].map((fx, wi) => (
               <mesh key={wi} position={[fx * bodyW, bodyY + 0.15, bodyW / 2 + 0.04]}>
                 <boxGeometry args={[bodyW * 0.16, 1.15, 0.08]} />
-                <meshStandardMaterial color="#2c1a10" roughness={0.85} />
+                <meshStandardMaterial map={latticeTex} roughness={0.78} />
               </mesh>
             ))}
             {/* wide overhanging tiled roof */}

@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Sky as SkyDome } from 'three/addons/objects/Sky.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { PostFX } from './postfx';
 import { gameEvents, input, useGame, type PhotoFilter, type TimeOfDay } from './state';
 import { LOCATIONS, getLocation, type Coordinates } from './locations';
@@ -15,6 +16,11 @@ import { engineSoundUpdate, engineSoundChime, engineSoundAmbientUpdate, engineSo
 import { RainSystem, WEATHER_CONFIG } from './WeatherEffects';
 import { fitModelToHeight, useYatraSpawn } from './yatraAssets';
 import { createKathmanduPbrSet, type PbrTextureSet } from './kathmanduTextures';
+import { createNepaliTinSignTexture } from './nepaliArtwork';
+import { getVehicleSpec } from './vehicles';
+import { MISSION_PLACES, getMission } from './missions';
+import { DURBAR_CULTURAL_SPOTS, DURBAR_NPCS, type InteractionPrompt } from './interactions';
+import { npcDialogueManager } from './dialogueManager';
 
 type OSMPoint = { lon: number; lat: number };
 type OSMWay = { id: number; type: string; geometry?: OSMPoint[]; tags?: Record<string, string> };
@@ -52,30 +58,7 @@ const CHUNK_M = 500;
 // Phone/low-power profile: smaller draw radii, no shadow map, plus-shaped chunk fetch.
 const LOW_POWER = typeof navigator !== 'undefined' && (navigator.hardwareConcurrency <= 2 || (typeof window !== 'undefined' && window.innerWidth < 820));
 
-// Food-delivery loop: real Kathmandu Valley OSM landmark coordinates.
-type DeliveryPlace = { name: string; coord: Coordinates };
-const DELIVERY_PLACES: Record<string, DeliveryPlace> = {
-  durbar: { name: 'Kathmandu Durbar Square', coord: [85.30843, 27.7041] },
-  dharahara: { name: 'Dharahara', coord: [85.31245, 27.70072] },
-  sankata: { name: 'Sankata Temple', coord: [85.311928, 27.702054] },
-  bhagwati: { name: 'Bhagwati Mandir', coord: [85.309458, 27.703826] },
-  ganesh: { name: 'Ganesh Temple Sundhara', coord: [85.312841, 27.702087] },
-  patan: { name: 'Patan Durbar Square', coord: [85.32506, 27.6734] },
-  swayambhu: { name: 'Swayambhunath Stupa', coord: [85.29039, 27.71493] },
-  pashupatinath: { name: 'Pashupatinath Temple', coord: [85.34867, 27.71047] },
-  boudhanath: { name: 'Boudhanath Stupa', coord: [85.3620, 27.7215] },
-};
-const DELIVERY_ORDERS = [
-  { from: 'durbar', to: 'dharahara', item: 'Steamed momos ×8' },
-  { from: 'dharahara', to: 'sankata', item: 'Thukpa noodle soup' },
-  { from: 'sankata', to: 'bhagwati', item: 'Sel roti + alu tama' },
-  { from: 'bhagwati', to: 'ganesh', item: 'Newari khaja set' },
-  { from: 'ganesh', to: 'durbar', item: 'Juju dhau (curd)' },
-  { from: 'durbar', to: 'patan', item: 'Bara & chatamari' },
-  { from: 'patan', to: 'swayambhu', item: 'Masala chiya flask' },
-  { from: 'swayambhu', to: 'pashupatinath', item: 'Samosa & lassi' },
-  { from: 'pashupatinath', to: 'boudhanath', item: 'Tibetan tingmo & curry' },
-];
+// Mission endpoints come from the verified Kathmandu Valley OSM catalog in missions.ts.
 let TERRAIN_GRID: TerrainData | null = null;
 function groundHeight(x: number, z: number) {
   const t = TERRAIN_GRID;
@@ -226,16 +209,19 @@ function collidesWithBuildings(x: number, z: number, buildings: OSMWay[], radius
   return false;
 }
 
-function collidesWithBike(x: number, z: number, heading: number, buildings: OSMWay[]) {
+function collidesWithVehicle(x: number, z: number, heading: number, buildings: OSMWay[], width = 0.78, length = 2.05) {
   const forwardX = Math.sin(heading), forwardZ = -Math.cos(heading);
   const rightX = Math.cos(heading), rightZ = Math.sin(heading);
-  for (const longitudinal of [-0.82, 0, 0.82]) {
-    for (const lateral of [-0.34, 0, 0.34]) {
+  const halfLen = Math.max(0.65, length * 0.42);
+  const halfWid = Math.max(0.28, width * 0.42);
+  const sampleRadius = Math.min(0.42, Math.max(0.28, width * 0.25));
+  for (const longitudinal of [-halfLen, 0, halfLen]) {
+    for (const lateral of [-halfWid, 0, halfWid]) {
       if (collidesWithBuildings(
         x + forwardX * longitudinal + rightX * lateral,
         z + forwardZ * longitudinal + rightZ * lateral,
         buildings,
-        0.36,
+        sampleRadius,
       )) return true;
     }
   }
@@ -459,9 +445,11 @@ type BuildingArchetype = 'newari_house' | 'newari_shop' | 'modern_cream' | 'mode
 
 // Authentic Kathmandu palettes: deep Newari dachi appa clay brick, weathered cream/sand
 // stucco, and faded pastel/terracotta plaster typical of residential valley blocks.
-const BRICK_COLORS = ['#ca7556', '#bc684b', '#d48262', '#b36145', '#c57253'];
-const CREAM_COLORS = ['#ddd2bc', '#e2d8c5', '#cfc2ab', '#d8cdb8', '#e6dccb'];
-const PASTEL_COLORS = ['#c4b89f', '#b6c4c2', '#cbb3a2', '#b8bfd0', '#cfb9a0', '#b8c2a8'];
+// Neutral-to-warm tint multipliers so newari_brick.webp keeps natural baked-clay tones
+// instead of double-saturating into artificial bright red.
+const BRICK_COLORS = ['#dfd2c7', '#d4c3b6', '#e3d8ce', '#cbb9ac', '#d9cabf'];
+const CREAM_COLORS = ['#dcd3c3', '#e2dacb', '#cfc4b2', '#d7cdbc', '#e5ddd0'];
+const PASTEL_COLORS = ['#c8bfb0', '#b7c2bf', '#cbb8ab', '#b8bfd0', '#cebea8', '#b8c2ac'];
 
 function classifyArchetype(id: number, tags: Record<string, string>): BuildingArchetype {
   if (isReligious(tags)) return 'temple';
@@ -502,31 +490,23 @@ function shapeFor(points: OSMPoint[]) {
 }
 
 function makeShopSignTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512; canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#23473b'; ctx.fillRect(0, 0, 512, 128);
-  ctx.fillStyle = '#9d3f2b'; ctx.fillRect(0, 0, 512, 14);
-  ctx.strokeStyle = '#e4bd72'; ctx.lineWidth = 5; ctx.strokeRect(7, 7, 498, 114);
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f4e6c9'; ctx.font = 'bold 46px "Noto Sans Devanagari", sans-serif';
-  ctx.fillText('नेपाली पसल', 256, 54);
-  ctx.fillStyle = '#e4bd72'; ctx.font = 'bold 17px Arial, sans-serif';
-  ctx.fillText('TEA  ·  MOMO  ·  GROCERIES', 256, 96);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
+  return createNepaliTinSignTexture('shop');
 }
 
 function Building({ way, terrain, brickPbr, plasterPbr, roofPbr, textureVersion }: { way: OSMWay; terrain: TerrainData | null; brickPbr: PbrTextureSet; plasterPbr: PbrTextureSet; roofPbr: PbrTextureSet; textureVersion: number }) {
   const points = useMemo(() => way.geometry ?? [], [way]);
   const tags = way.tags ?? {};
   const height = buildingHeight(tags, way.id);
-  const baseY = Number.parseFloat(tags._be ?? '0') || 0;
   const religious = isReligious(tags);
   const style = stableStyle(way.id, tags);
   const color = style.color;
+  const locals = useMemo(() => points.map((p) => { const [x, z] = localPoint(p); return [x, z] as [number, number]; }), [points]);
+  const center = useMemo(() => locals.reduce<[number, number]>(
+    (sum, p) => [sum[0] + p[0] / Math.max(1, locals.length), sum[1] + p[1] / Math.max(1, locals.length)],
+    [0, 0],
+  ), [locals]);
+  // Always ground on live DEM terrain when loaded so roofs, facades, and walls never float or sink.
+  const baseY = terrain ? groundHeight(center[0], center[1]) : (Number.parseFloat(tags._be ?? '0') || 0);
   const capColor = religious ? '#4f2419' : ['#6a635b', '#5e5850', '#756d63'][Math.abs(way.id) % 3];
   const capMat = useMemo(() => new THREE.MeshStandardMaterial({ color: capColor, roughness: 0.96, side: THREE.DoubleSide }), [capColor]);
   const wallMat = useMemo(() => {
@@ -534,22 +514,40 @@ function Building({ way, terrain, brickPbr, plasterPbr, roofPbr, textureVersion 
     return new THREE.MeshStandardMaterial({
       map: set.map,
       normalMap: set.normalMap,
-      normalScale: new THREE.Vector2(style.plaster ? 0.36 : 0.72, style.plaster ? 0.36 : 0.72),
+      normalScale: new THREE.Vector2(style.plaster ? 0.48 : 0.96, style.plaster ? 0.48 : 0.96),
       roughnessMap: set.roughnessMap,
       color,
       roughness: 1,
+      envMapIntensity: 0.65,
       side: THREE.DoubleSide,
     });
-  }, [style.plaster, plasterPbr, brickPbr, color, textureVersion]);
+  }, [style.plaster, plasterPbr, brickPbr, color]);
   const roofMat = useMemo(() => new THREE.MeshStandardMaterial({
     map: roofPbr.map,
     normalMap: roofPbr.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: roofPbr.roughnessMap,
-    color: religious ? '#b86852' : '#d2a28c',
+    color: religious ? '#b86852' : '#cfc2b8',
     roughness: 1,
+    envMapIntensity: 0.7,
     side: THREE.DoubleSide,
-  }), [roofPbr, religious, textureVersion]);
+  }), [roofPbr, religious]);
+  // Swap upgraded PBR textures in-place without disposing & recreating every building material.
+  useEffect(() => {
+    const set = style.plaster ? plasterPbr : brickPbr;
+    if (wallMat.map !== set.map) {
+      wallMat.map = set.map;
+      wallMat.normalMap = set.normalMap;
+      wallMat.roughnessMap = set.roughnessMap;
+      wallMat.needsUpdate = true;
+    }
+    if (roofMat.map !== roofPbr.map) {
+      roofMat.map = roofPbr.map;
+      roofMat.normalMap = roofPbr.normalMap;
+      roofMat.roughnessMap = roofPbr.roughnessMap;
+      roofMat.needsUpdate = true;
+    }
+  }, [textureVersion, style.plaster, plasterPbr, brickPbr, roofPbr, wallMat, roofMat]);
   useEffect(() => () => { capMat.dispose(); wallMat.dispose(); roofMat.dispose(); }, [capMat, wallMat, roofMat]);
   const geometry = useMemo(() => {
     if (points.length < 4) return null;
@@ -571,7 +569,6 @@ function Building({ way, terrain, brickPbr, plasterPbr, roofPbr, textureVersion 
     built.computeVertexNormals();
     return built;
   }, [points, height, baseY, terrain]);
-  const locals = useMemo(() => points.map((p) => { const [x, z] = localPoint(p); return [x, z] as [number, number]; }), [points]);
   const metrics = useMemo(() => {
     if (locals.length < 4) return null;
     let area = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -657,13 +654,6 @@ function Building({ way, terrain, brickPbr, plasterPbr, roofPbr, textureVersion 
   // (collision still uses this footprint via the spatial index).
   if (/taleju/i.test(tags.name ?? '')) return null;
   if (!geometry || !roofGeometry) return null;
-  const center = points.reduce<[number, number]>(
-    (sum, point) => {
-      const [x, z] = localPoint(point);
-      return [sum[0] + x / points.length, sum[1] + z / points.length];
-    },
-    [0, 0],
-  );
   const pagodaBase = Math.max(height, 7.5);
   const isModern = style.archetype === 'modern_cream' || style.archetype === 'modern_pastel' || style.archetype === 'modern_solar';
   const rooftopTank = !religious && !hipRoof && height > 4.5 && !!metrics && metrics.area > 30 && (isModern ? Math.abs(way.id) % 2 === 0 : Math.abs(way.id) % 5 === 0);
@@ -732,7 +722,7 @@ function PagodaRoof({ x, z, y, id, size = 6, roofPbr }: { x: number; z: number; 
   );
 }
 
-function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; dusk: boolean; shutterPbr: PbrTextureSet }) {
+function FacadeDetails({ buildings, dusk, shutterPbr, terrainReady }: { buildings: OSMWay[]; dusk: boolean; shutterPbr: PbrTextureSet; terrainReady: boolean }) {
   const shopSignTexture = useMemo(makeShopSignTexture, []);
   const { windows, windowLit, windowNewari, frames, bands, doors, bays, shutters, awningsF, signs, struts, balconies, railings, plinths } = useMemo(() => {
     const items: THREE.Matrix4[] = [];
@@ -767,7 +757,7 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
         [0, 0],
       );
       const floors = Math.floor(height / 2.85);
-      const baseY = Number.parseFloat(tags._be ?? '0') || 0;
+      const baseY = terrainReady ? groundHeight(center[0], center[1]) : (Number.parseFloat(tags._be ?? '0') || 0);
       const isShop = Boolean(tags.shop) || arch === 'newari_shop' || /commercial|retail|market|hotel/.test(`${tags.building} ${tags.shop} ${tags.tourism ?? ''}`);
       const edgeCount = points.length > 2 && points[0].lon === points[points.length - 1].lon && points[0].lat === points[points.length - 1].lat
         ? points.length - 1 : points.length;
@@ -907,7 +897,7 @@ function FacadeDetails({ buildings, dusk, shutterPbr }: { buildings: OSMWay[]; d
       }
     }
     return { windows: items, windowLit: itemLit, windowNewari: itemNewari, frames: timber, bands: bandItems, doors: doorItems, bays: bayItems, shutters: shutterItems, awningsF: awningItems, signs: signItems, struts: strutItems, balconies: balconyItems, railings: railingItems, plinths: plinthItems };
-  }, [buildings]);
+  }, [buildings, terrainReady]);
 
   const mesh = useRef<THREE.InstancedMesh>(null);
   const frameMesh = useRef<THREE.InstancedMesh>(null);
@@ -1053,15 +1043,29 @@ function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1, fitSize, fal
   fitSize?: [number, number, number]; fallback?: ReactNode;
 }) {
   const inst = useYatraSpawn(name, { castShadow: true });
+  const fitW = fitSize?.[0];
+  const fitH = fitSize?.[1];
+  const fitD = fitSize?.[2];
   const fit = useMemo(() => {
-    if (!inst || !fitSize) return null;
+    if (!inst || fitW === undefined || fitH === undefined || fitD === undefined) return null;
+    // Measure in local/untransformed space so re-runs (e.g. terrainReady) never compound prior transforms.
+    const prevPos = inst.object.position.clone();
+    const prevRot = inst.object.rotation.clone();
+    const prevScale = inst.object.scale.clone();
+    inst.object.position.set(0, 0, 0);
+    inst.object.rotation.set(0, 0, 0);
+    inst.object.scale.set(1, 1, 1);
     inst.object.updateWorldMatrix(true, true);
     const bounds = new THREE.Box3().setFromObject(inst.object);
+    inst.object.position.copy(prevPos);
+    inst.object.rotation.copy(prevRot);
+    inst.object.scale.copy(prevScale);
+    inst.object.updateWorldMatrix(true, true);
     const size = bounds.getSize(new THREE.Vector3());
     const fittedScale: [number, number, number] = [
-      fitSize[0] / Math.max(size.x, 0.001),
-      fitSize[1] / Math.max(size.y, 0.001),
-      fitSize[2] / Math.max(size.z, 0.001),
+      fitW / Math.max(size.x, 0.001),
+      fitH / Math.max(size.y, 0.001),
+      fitD / Math.max(size.z, 0.001),
     ];
     const center = bounds.getCenter(new THREE.Vector3());
     return {
@@ -1072,7 +1076,7 @@ function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1, fitSize, fal
         -center.z * fittedScale[2],
       ] as [number, number, number],
     };
-  }, [inst, fitSize]);
+  }, [inst, fitW, fitH, fitD]);
   if (!inst) return fallback ?? null;
   const position: [number, number, number] = fit
     ? [
@@ -1084,7 +1088,7 @@ function YatraProp({ name, x = 0, y = 0, z = 0, yaw = 0, scale = 1, fitSize, fal
   return <primitive object={inst.object} position={position} rotation={[0, yaw, 0]} scale={fit?.scale ?? scale} />;
 }
 
-function facadeOf(way: OSMWay) {
+function facadeOf(way: OSMWay, roads?: OSMWay[]) {
   if ((way.geometry?.length ?? 0) < 4) return null;
   const points = way.geometry!;
   const center = points.reduce<[number, number]>((sum, point) => {
@@ -1110,26 +1114,96 @@ function facadeOf(way: OSMWay) {
     minV = Math.min(minV, v); maxV = Math.max(maxV, v);
   }
   const uMid = (minU + maxU) / 2, vMid = (minV + maxV) / 2;
+  const cx = best.x + tx * uMid + nx * vMid;
+  const cz = best.z + tz * uMid + nz * vMid;
+
+  // Orient front facade (+Z) toward the nearest road if one is within 28 m.
+  let yaw = Math.atan2(nx, nz);
+  let rotated90 = false;
+  if (roads && roads.length > 0) {
+    let bestRoadDistSq = 28 * 28;
+    let roadDirX = nx, roadDirZ = nz;
+    for (const road of roads) {
+      const rpts = road.geometry ?? [];
+      for (let i = 1; i < rpts.length; i++) {
+        const [ax, az] = localPoint(rpts[i - 1]);
+        const [bx, bz] = localPoint(rpts[i]);
+        const rdx = bx - ax, rdz = bz - az;
+        const lenSq = rdx * rdx + rdz * rdz;
+        if (lenSq < 0.01) continue;
+        const t = THREE.MathUtils.clamp(((cx - ax) * rdx + (cz - az) * rdz) / lenSq, 0, 1);
+        const rx = ax + rdx * t, rz = az + rdz * t;
+        const d2 = (rx - cx) * (rx - cx) + (rz - cz) * (rz - cz);
+        if (d2 < bestRoadDistSq) {
+          bestRoadDistSq = d2;
+          roadDirX = rx - cx;
+          roadDirZ = rz - cz;
+        }
+      }
+    }
+    // Snap to whichever of the 4 cardinal facade sides (0, 90, 180, 270 deg) faces the road best
+    const dotFront = roadDirX * nx + roadDirZ * nz;
+    const dotBack = -dotFront;
+    const dotRight = roadDirX * tx + roadDirZ * tz;
+    const dotLeft = -dotRight;
+    const maxDot = Math.max(dotFront, dotBack, dotRight, dotLeft);
+    if (maxDot === dotBack) yaw = Math.atan2(-nx, -nz);
+    else if (maxDot === dotRight) { yaw = Math.atan2(tx, tz); rotated90 = true; }
+    else if (maxDot === dotLeft) { yaw = Math.atan2(-tx, -tz); rotated90 = true; }
+  }
+
+  // Always ground on live DEM terrain when loaded so no hero building ever floats in mid-air.
+  const terrainY = TERRAIN_GRID ? groundHeight(cx, cz) : (Number.parseFloat(way.tags?._be ?? '0') || 0);
+  const rawW = maxU - minU;
+  const rawD = maxV - minV;
   return {
-    x: best.x + nx * 0.035, z: best.z + nz * 0.035, yaw: Math.atan2(nx, nz),
+    x: best.x + nx * 0.035, z: best.z + nz * 0.035, yaw,
     nx, nz,
-    cx: best.x + tx * uMid + nx * vMid, cz: best.z + tz * uMid + nz * vMid,
-    width: maxU - minU, depth: maxV - minV,
+    cx, cz,
+    width: rawW, depth: rawD,
+    fitWidth: rotated90 ? rawD : rawW,
+    fitDepth: rotated90 ? rawW : rawD,
     faceWidth: Math.min(best.length * 0.82, 7.2),
-    baseY: Number.parseFloat(way.tags?._be ?? '0') || 0,
+    baseY: terrainY - 0.12, // embed foundation 12 cm into ground to eliminate slope gaps
   };
 }
 
-// Upgrades selected OSM residential footprints with detailed Kathmandu GLBs.
+const NEWARI_BUILDING_GLBS = [
+  'house_newari_3floor',
+  'house_newari_shop',
+  'house_newari_tall',
+  'bahal_house_3storey',
+  'courtyard_house_with_wing',
+  'potter_house_brick',
+  'townhouse_2storey',
+] as const;
+
+const MODERN_BUILDING_GLBS = [
+  'house_modern_yellow',
+  'house_modern_pink',
+  'house_modern_teal',
+  'house_modern_white',
+  'colorful_mixed_use_building',
+  'commercial_midrise_shopfront',
+  'concrete_frame_house_4storey',
+  'contemporary_commercial_2storey',
+  'curved_balcony_building',
+  'brick_apartment_outer_stairs',
+] as const;
+
+// Upgrades selected OSM residential footprints with diverse, fast-loading Kathmandu GLBs.
 // Selection is ID-based so approach distance never changes a house's model.
-function HeroNewariBuilding({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
+function HeroNewariBuilding({ way, roads, terrainReady, fallback }: { way: OSMWay; roads: OSMWay[]; terrainReady: boolean; fallback: ReactNode }) {
   const info = useMemo(() => {
-    const f = facadeOf(way);
+    const f = facadeOf(way, roads);
     if (!f) return null;
     const height = buildingHeight(way.tags ?? {}, way.id);
-    const name = height > 6.5 ? 'nepal_light_bahal_monastery' : height > 5.2 ? 'nepal_light_newari_courtyard_building' : (Math.abs(way.id) % 2 ? 'nepal_light_newari_townhouse' : 'nepal_light_newari_shop_house');
-    return { name, f, fitSize: [f.width, height, f.depth] as [number, number, number] };
-  }, [way]);
+    const id = Math.abs(way.id);
+    const name = way.tags?.shop
+      ? (id % 2 ? 'house_newari_shop' : 'potter_house_brick')
+      : NEWARI_BUILDING_GLBS[id % NEWARI_BUILDING_GLBS.length];
+    return { name, f, fitSize: [f.fitWidth, height, f.fitDepth] as [number, number, number] };
+  }, [way, roads, terrainReady]);
   if (!info) return null;
   return (
     <YatraProp
@@ -1144,20 +1218,20 @@ function HeroNewariBuilding({ way, fallback }: { way: OSMWay; fallback: ReactNod
   );
 }
 
-function HeroKathmanduBuilding({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
+function HeroKathmanduBuilding({ way, roads, terrainReady, fallback }: { way: OSMWay; roads: OSMWay[]; terrainReady: boolean; fallback: ReactNode }) {
   const info = useMemo(() => {
-    const f = facadeOf(way);
+    const f = facadeOf(way, roads);
     if (!f) return null;
     const height = buildingHeight(way.tags ?? {}, way.id);
-    const pool = height >= 10
-      ? ['nepal_light_apartment_building', 'nepal_light_concrete_residential_house', 'nepal_light_commercial_building']
-      : height >= 7
-        ? ['nepal_light_apartment_building', 'nepal_light_commercial_building', 'nepal_light_concrete_residential_house', 'nepal_light_commercial_building']
-        : ['nepal_light_concrete_residential_house', 'nepal_light_commercial_building', 'nepal_light_commercial_building', 'nepal_light_commercial_building'];
     const id = Math.abs(way.id);
+    const pool = height >= 10
+      ? ['house_modern_pink', 'house_modern_teal', 'house_modern_yellow', 'concrete_frame_house_4storey', 'curved_balcony_building', 'colorful_mixed_use_building']
+      : height >= 7
+        ? ['house_modern_yellow', 'house_modern_teal', 'house_modern_white', 'commercial_midrise_shopfront', 'brick_apartment_outer_stairs', 'colorful_mixed_use_building']
+        : MODERN_BUILDING_GLBS;
     const name = pool[id % pool.length];
-    return { name, f, fitSize: [f.width, height, f.depth] as [number, number, number] };
-  }, [way]);
+    return { name, f, fitSize: [f.fitWidth, height, f.fitDepth] as [number, number, number] };
+  }, [way, roads, terrainReady]);
   if (!info) return null;
   return (
     <YatraProp
@@ -1184,35 +1258,11 @@ function heroBuildingRank(id: number) {
   return (mixed ^ (mixed >>> 16)) >>> 0;
 }
 
-function KathmanduBuildingAsset({ way, fallback }: { way: OSMWay; fallback: ReactNode }) {
+function KathmanduBuildingAsset({ way, roads, terrainReady, fallback }: { way: OSMWay; roads: OSMWay[]; terrainReady: boolean; fallback: ReactNode }) {
   const archetype = classifyArchetype(way.id, way.tags ?? {});
   return archetype === 'newari_house' || archetype === 'newari_shop'
-    ? <HeroNewariBuilding way={way} fallback={fallback} />
-    : <HeroKathmanduBuilding way={way} fallback={fallback} />;
-}
-
-function footprintAwayFromRoads(way: OSMWay, roads: OSMWay[]): boolean {
-  const points = way.geometry ?? [];
-  if (points.length < 4) return false;
-  const [cx, cz] = points.reduce<[number, number]>((sum, point) => {
-    const [x, z] = localPoint(point);
-    return [sum[0] + x / points.length, sum[1] + z / points.length];
-  }, [0, 0]);
-  for (const road of roads) {
-    if (/footway|path|cycleway|pedestrian|steps|bridleway/.test(road.tags?.highway ?? '')) continue;
-    const roadPoints = road.geometry ?? [];
-    const clearance = roadWidth(road) / 2 + 0.65;
-    for (let i = 1; i < roadPoints.length; i++) {
-      const [ax, az] = localPoint(roadPoints[i - 1]);
-      const [bx, bz] = localPoint(roadPoints[i]);
-      const dx = bx - ax, dz = bz - az;
-      const lenSq = dx * dx + dz * dz;
-      if (lenSq < 0.01) continue;
-      const t = THREE.MathUtils.clamp(((cx - ax) * dx + (cz - az) * dz) / lenSq, 0, 1);
-      if (Math.hypot(cx - (ax + t * dx), cz - (az + t * dz)) < clearance) return false;
-    }
-  }
-  return true;
+    ? <HeroNewariBuilding way={way} roads={roads} terrainReady={terrainReady} fallback={fallback} />
+    : <HeroKathmanduBuilding way={way} roads={roads} terrainReady={terrainReady} fallback={fallback} />;
 }
 
 const ROAD_CLASS_WIDTHS: Array<[RegExp, number]> = [
@@ -1260,33 +1310,27 @@ function buildingOverlapsMotorRoad(way: OSMWay, roads: OSMWay[]) {
   const points = way.geometry ?? [];
   if (points.length < 4) return false;
   const footprint = points.map(localPoint);
+  // Test only the building interior/core against the actual driving lane
+  // so real dense Newari eaves/corners touching road edges are NOT deleted.
+  const cx = footprint.reduce((s, p) => s + p[0], 0) / footprint.length;
+  const cz = footprint.reduce((s, p) => s + p[1], 0) / footprint.length;
   const minX = Math.min(...footprint.map(([x]) => x)), maxX = Math.max(...footprint.map(([x]) => x));
   const minZ = Math.min(...footprint.map(([, z]) => z)), maxZ = Math.max(...footprint.map(([, z]) => z));
   for (const road of roads) {
     const highway = road.tags?.highway ?? '';
     if (/footway|path|cycleway|pedestrian|steps|bridleway/.test(highway)) continue;
     const roadPoints = road.geometry ?? [];
-    const clearance = Math.max(0, roadWidth(road) / 2 - 0.4);
+    const clearance = Math.max(0.9, roadWidth(road) * 0.28);
     const clearanceSq = clearance * clearance;
-    const sampleStep = Math.max(1, clearance * 0.6);
     for (let i = 1; i < roadPoints.length; i++) {
       const [ax, az] = localPoint(roadPoints[i - 1]);
       const [bx, bz] = localPoint(roadPoints[i]);
       if (Math.max(ax, bx) + clearance < minX || Math.min(ax, bx) - clearance > maxX
         || Math.max(az, bz) + clearance < minZ || Math.min(az, bz) - clearance > maxZ) continue;
-      const length = Math.hypot(bx - ax, bz - az);
-      if (length < 0.01) continue;
-      const steps = Math.max(1, Math.ceil(length / sampleStep));
-      for (let step = 0; step <= steps; step++) {
-        const t = step / steps;
-        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-        if (pointInFootprint(x, z, footprint)) return true;
-        for (let edge = 0; edge < footprint.length; edge++) {
-          const [ex, ez] = footprint[edge];
-          const [nx, nz] = footprint[(edge + 1) % footprint.length];
-          if (pointSegmentDistanceSq(x, z, ex, ez, nx, nz) < clearanceSq) return true;
-        }
-      }
+      // Remove only if the road centerline runs directly through the building's center/core.
+      if (pointSegmentDistanceSq(cx, cz, ax, az, bx, bz) < clearanceSq) return true;
+      const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+      if (pointInFootprint(mx, mz, footprint)) return true;
     }
   }
   return false;
@@ -1300,13 +1344,13 @@ const isMainRoad = (way: OSMWay) => /motorway|trunk|primary|secondary|tertiary/.
 // resampled every 4 m along the mapped centreline with smoothed (mitered)
 // joins, vertices draped on the DEM terrain, junction discs at bends, kerb
 // strips at both edges, and dashed centre + solid edge markings on main roads.
-function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; roughness?: number; asphaltPbr: PbrTextureSet; cobblePbr: PbrTextureSet }) {
+function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr, terrainReady }: { way: OSMWay; roughness?: number; asphaltPbr: PbrTextureSet; cobblePbr: PbrTextureSet; terrainReady?: boolean }) {
   const points = way.geometry ?? [];
   const width = roadWidth(way);
   const pedestrian = /pedestrian|footway|path|cycleway|steps/.test(way.tags?.highway ?? '');
   const main = isMainRoad(way);
   const bridge = Boolean(way.tags?.bridge && way.tags.bridge !== 'no');
-  const lift = bridge ? 0.42 : pedestrian ? 0.025 : 0.07;
+  const lift = bridge ? 0.44 : pedestrian ? 0.06 : 0.11;
 
   const built = useMemo(() => {
     const raw: [number, number][] = points.map((p) => { const [x, z] = localPoint(p); return [x, z]; });
@@ -1375,11 +1419,10 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
     // Junction discs removed: mitered ribbon strips already join segments smoothly without dark circular sidewalk overhang.
     const junctionGeo = roadGeo;
 
-    // Kerbs: raised strips just outside each edge (offsets -half-0.32..-half, half..half+0.32)
-    const kerbGeo = pedestrian ? null : makeStrip([-half - 0.32, -half, half, half + 0.32], (x, z, off) =>
-      groundHeight(x, z) + lift + (Math.abs(off) > half ? 0.015 : 0.085));
-    // Kerb strip indices connect -half-0.32..-half and half..half+0.32 but also
-    // across the road (middle quad) — rebuild indices with only the side strips:
+    // Kerbs: raised stone curb cleanly stepping up from road edge to sidewalk height
+    const kerbGeo = pedestrian ? null : makeStrip([-half - 0.26, -half, half, half + 0.26], (x, z, off) =>
+      groundHeight(x, z) + lift + (Math.abs(off) > half ? 0.105 : 0.01));
+    // Kerb strip indices connect -half-0.26..-half and half..half+0.26:
     if (kerbGeo) {
       const cols = 4, idx: number[] = [];
       for (let i = 1; i < rs.length; i++) {
@@ -1392,13 +1435,13 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
     }
     let sidewalkGeo: THREE.BufferGeometry | null = null;
     if (!pedestrian && !bridge) {
-      const sidewalkWidth = main ? 1.8 : 1.2;
+      const sidewalkWidth = main ? 1.65 : 1.1;
       sidewalkGeo = makeStrip([
-        -half - sidewalkWidth - 0.32,
-        -half - 0.32,
-        half + 0.32,
-        half + sidewalkWidth + 0.32,
-      ], (x, z) => groundHeight(x, z) + lift + 0.026);
+        -half - sidewalkWidth - 0.24,
+        -half - 0.24,
+        half + 0.24,
+        half + sidewalkWidth + 0.24,
+      ], (x, z) => groundHeight(x, z) + lift + 0.10, 3.2);
       const cols = 4, idx: number[] = [];
       for (let i = 1; i < rs.length; i++) {
         const base = (i - 1) * cols;
@@ -1409,14 +1452,13 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
       sidewalkGeo.computeVertexNormals();
     }
 
-    // Keep paint restrained: only arterial roads get a dashed centre line.
-    // Old-town and residential streets have no lane paint or edge stripes.
+    // Dashed centre line on arterial and secondary/tertiary Kathmandu roads.
     let markGeo: THREE.BufferGeometry | null = null;
-    if (main && /motorway|trunk|primary/.test(way.tags?.highway ?? '')) {
+    if (/motorway|trunk|primary|secondary|tertiary/.test(way.tags?.highway ?? '')) {
       const pos: number[] = [], idx: number[] = [];
       const quad = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number, off: number, halfW: number) => {
         const base = pos.length / 3;
-        const ay = groundHeight(ax, az) + lift + 0.03, by = groundHeight(bx, bz) + lift + 0.03;
+        const ay = groundHeight(ax, az) + lift + 0.028, by = groundHeight(bx, bz) + lift + 0.028;
         pos.push(ax + nx * (off - halfW), ay, az + nz * (off - halfW), ax + nx * (off + halfW), ay, az + nz * (off + halfW),
           bx + nx * (off - halfW), by, bz + nz * (off - halfW), bx + nx * (off + halfW), by, bz + nz * (off + halfW));
         idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
@@ -1426,7 +1468,7 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
         const [dx, dz] = dirs[i];
         const nx = -dz, nz = dx;
         const mid = (dists[i - 1] + dists[i]) / 2;
-        if (mid % 9 < 3.0) quad(ax, az, bx, bz, nx, nz, 0, 0.075);
+        if (mid % 9 < 3.2) quad(ax, az, bx, bz, nx, nz, 0, 0.075);
       }
       markGeo = new THREE.BufferGeometry();
       markGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -1437,7 +1479,7 @@ function Road({ way, roughness = 0.92, asphaltPbr, cobblePbr }: { way: OSMWay; r
     }
     return { roadGeo: junctionGeo, kerbGeo, sidewalkGeo, markGeo };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, width, lift, main]);
+  }, [points, width, lift, main, terrainReady]);
 
   useEffect(() => () => { built?.roadGeo.dispose(); built?.kerbGeo?.dispose(); built?.sidewalkGeo?.dispose(); built?.markGeo?.dispose(); }, [built]);
   if (!built) return null;
@@ -1542,7 +1584,7 @@ function RoadJunctions({ roads, terrain, roughness, asphaltPbr }: { roads: OSMWa
       ];
       const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
       const addVertex = (x: number, z: number) => {
-        positions.push(x, groundHeight(x, z) + 0.078, z);
+        positions.push(x, groundHeight(x, z) + 0.118, z);
         uvs.push(x / 7, z / 7);
       };
       addVertex(center[0], center[1]);
@@ -1651,8 +1693,12 @@ function StreetTrees({ roads, nearbyBuildings }: { roads: OSMWay[]; nearbyBuildi
           dummy.scale.set(s * sx, s * sy, s * sz);
           dummy.updateMatrix();
           crownRef.current!.setMatrixAt(i * clusters.length + k, dummy.matrix);
-          const greens = ['#526f43', '#64804c', '#718451', '#45663f', '#7d8b53'];
-          crownRef.current!.setColorAt(i * clusters.length + k, new THREE.Color(greens[(i * 3 + k * 2) % greens.length]));
+          const greens = ['#638650', '#73955a', '#81a162', '#557848', '#8aa362'];
+          // ~18% of trees bloom as signature Kathmandu purple jacarandas
+          const isJacaranda = i % 6 === 2;
+          const blooms = ['#8e79bc', '#a08bcc', '#7c6aa8', '#ab97d4', '#8672b4'];
+          const palette = isJacaranda ? blooms : greens;
+          crownRef.current!.setColorAt(i * clusters.length + k, new THREE.Color(palette[(i * 3 + k * 2) % palette.length]));
         });
       });
       crownRef.current.count = positions.length * 7;
@@ -1669,7 +1715,7 @@ function StreetTrees({ roads, nearbyBuildings }: { roads: OSMWay[]; nearbyBuildi
       </instancedMesh>
       <instancedMesh ref={crownRef} args={[undefined, undefined, Math.max(1, positions.length * 7)]} count={positions.length * 7} frustumCulled={false} castShadow>
         <sphereGeometry args={[1.05, 10, 7]} />
-        <meshStandardMaterial color="#52734b" roughness={0.95} />
+        <meshStandardMaterial color="#d8e2d0" roughness={0.92} envMapIntensity={0.9} />
       </instancedMesh>
     </>
   );
@@ -1735,52 +1781,98 @@ function MountainSkyline({ focus, dusk }: { focus: { x: number; z: number }; dus
       .catch((error) => console.warn('Could not load real mountain profile', error));
     return () => { active = false; };
   }, []);
-  const foothills = useMemo(() => profiles ? ridgeGeometry(profiles.foothills, 0.048, 1280) : null, [profiles]);
+  const foothills = useMemo(() => profiles ? ridgeGeometry(profiles.foothills, 0.052, 1260) : null, [profiles]);
   const himalaya = useMemo(() => profiles ? ridgeGeometry(profiles.himalaya, 0.048, 1280) : null, [profiles]);
   const snow = useMemo(() => profiles ? snowLineGeometry(profiles.himalaya, 0.048, 1280) : null, [profiles]);
   useEffect(() => () => { foothills?.dispose(); himalaya?.dispose(); snow?.dispose(); }, [foothills, himalaya, snow]);
   useFrame((_, delta) => { if (clouds.current) clouds.current.position.x += delta * 0.35; });
-  const baseY = groundHeight(focus.x, focus.z) - 24;
+  // Keep distant mountain ring anchored to valley floor so climbing Swayambhu doesn't lift the horizon into the sky.
+  const baseY = -28;
   return (
     <group position={[focus.x, baseY, focus.z]}>
-      {/* Surround Kathmandu Valley with DEM foothills & Himalayan skyline on all cardinal sides */}
-      {foothills && [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((ry) => (
-        <mesh key={`fh-${ry}`} geometry={foothills} rotation={[0, ry, 0]} position={[Math.sin(ry) * -520, 0, Math.cos(ry) * -520]}>
-          <meshStandardMaterial color={dusk ? '#46524d' : '#6f826c'} roughness={1} side={THREE.DoubleSide} fog={false} transparent vertexColors opacity={dusk ? 0.65 : 0.72} />
-        </mesh>
-      ))}
+      {/* 8 overlapping cardinal/diagonal foothill ridges so there are never sharp corner cutoffs */}
+      {foothills && [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
+        const ry = (idx * Math.PI) / 4;
+        return (
+          <mesh key={`fh-${idx}`} geometry={foothills} rotation={[0, ry, 0]} position={[Math.sin(ry) * -980, 0, Math.cos(ry) * -980]}>
+            <meshStandardMaterial color={dusk ? '#46524d' : '#6f826c'} roughness={1} side={THREE.DoubleSide} transparent vertexColors opacity={dusk ? 0.58 : 0.68} />
+          </mesh>
+        );
+      })}
       {himalaya && (
-        <mesh geometry={himalaya} position={[0, 12, -960]}>
-          <meshStandardMaterial color={dusk ? '#5e6b74' : '#96aab4'} roughness={1} side={THREE.DoubleSide} fog={false} transparent vertexColors opacity={dusk ? 0.72 : 0.8} />
+        <mesh geometry={himalaya} position={[0, 22, -1180]}>
+          <meshStandardMaterial color={dusk ? '#5e6b74' : '#96aab4'} roughness={1} side={THREE.DoubleSide} fog={false} transparent vertexColors opacity={dusk ? 0.62 : 0.72} />
         </mesh>
       )}
       {snow && (
-        <mesh geometry={snow} position={[0, 12, -959.6]}>
-          <meshStandardMaterial color={dusk ? '#cfc8bd' : '#f4f5f2'} roughness={0.92} side={THREE.DoubleSide} fog={false} transparent opacity={dusk ? 0.75 : 0.88} />
+        <mesh geometry={snow} position={[0, 22, -1179.5]}>
+          <meshStandardMaterial color={dusk ? '#cfc8bd' : '#f4f5f2'} roughness={0.92} side={THREE.DoubleSide} fog={false} transparent opacity={dusk ? 0.68 : 0.82} />
         </mesh>
       )}
       <group ref={clouds}>
-        {Array.from({ length: 9 }, (_, i) => {
-          const x = -560 + i * 140, z = -520 - (i % 3) * 75;
-          const scale = 32 + (i % 4) * 8;
+        {Array.from({ length: 8 }, (_, i) => {
+          const x = -720 + i * 210, z = -680 - (i % 3) * 110;
+          const scale = 38 + (i % 4) * 10;
           return (
-            <group key={i} position={[x, 120 + (i % 3) * 24, z]}>
-              <mesh scale={[scale * 1.8, scale * 0.62, scale * 0.78]}>
-                <sphereGeometry args={[1, 14, 9]} />
-                <meshStandardMaterial color={dusk ? '#b8a99c' : '#f4f3ef'} roughness={1} />
+            <group key={i} position={[x, 260 + (i % 3) * 32, z]}>
+              <mesh scale={[scale * 2.4, scale * 0.28, scale * 0.9]}>
+                <sphereGeometry args={[1, 12, 8]} />
+                <meshStandardMaterial color={dusk ? '#c8b3a8' : '#f4f3ef'} roughness={1} transparent opacity={0.42} depthWrite={false} />
               </mesh>
-              <mesh position={[-scale * 0.78, scale * 0.22, 0]} scale={[scale, scale * 0.76, scale * 0.78]}>
-                <sphereGeometry args={[1, 14, 9]} />
-                <meshStandardMaterial color={dusk ? '#c8b9ac' : '#ffffff'} roughness={1} />
+              <mesh position={[-scale * 0.85, scale * 0.08, 0]} scale={[scale * 1.3, scale * 0.34, scale * 0.8]}>
+                <sphereGeometry args={[1, 12, 8]} />
+                <meshStandardMaterial color={dusk ? '#d2bdb2' : '#ffffff'} roughness={1} transparent opacity={0.38} depthWrite={false} />
               </mesh>
-              <mesh position={[scale * 0.68, scale * 0.14, -scale * 0.08]} scale={[scale * 1.05, scale * 0.68, scale * 0.74]}>
-                <sphereGeometry args={[1, 14, 9]} />
-                <meshStandardMaterial color={dusk ? '#c8b9ac' : '#faf9f5'} roughness={1} />
+              <mesh position={[scale * 0.8, scale * 0.05, -scale * 0.08]} scale={[scale * 1.35, scale * 0.3, scale * 0.8]}>
+                <sphereGeometry args={[1, 12, 8]} />
+                <meshStandardMaterial color={dusk ? '#d2bdb2' : '#faf9f5'} roughness={1} transparent opacity={0.38} depthWrite={false} />
               </mesh>
             </group>
           );
         })}
       </group>
+    </group>
+  );
+}
+
+function PlazaMonkeys({ center }: { center: [number, number] }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const spots = useMemo(
+    () => [
+      { dx: -12.6, dz: -15.4, phase: 0.4, yaw: 0.6 },
+      { dx: -11.4, dz: -14.8, phase: 1.9, yaw: -0.9 },
+      { dx: 11.2, dz: -12.6, phase: 3.1, yaw: 2.1 },
+      { dx: 1.8, dz: -17.2, phase: 4.5, yaw: 0.1 },
+    ],
+    [],
+  );
+  useFrame(({ clock }) => {
+    const g = groupRef.current;
+    if (!g) return;
+    const t = clock.elapsedTime;
+    g.children.forEach((child, i) => {
+      const s = spots[i];
+      if (!s) return;
+      const hop = Math.max(0, Math.sin(t * 2.1 + s.phase)) > 0.92 ? Math.abs(Math.sin(t * 14 + s.phase)) * 0.24 : 0;
+      const gy = groundHeight(center[0] + s.dx, center[1] + s.dz);
+      child.position.y = gy + hop;
+      child.rotation.y = s.yaw + Math.sin(t * 0.8 + s.phase) * 0.35;
+    });
+  });
+  return (
+    <group ref={groupRef}>
+      {spots.map((s, i) => {
+        const x = center[0] + s.dx;
+        const z = center[1] + s.dz;
+        return (
+          <group key={i} position={[x, groundHeight(x, z), z]} rotation={[0, s.yaw, 0]}>
+            <mesh position={[0, 0.22, 0]} castShadow><capsuleGeometry args={[0.1, 0.18, 4, 8]} /><meshStandardMaterial color="#9c7e58" roughness={0.95} /></mesh>
+            <mesh position={[0, 0.4, 0.08]} castShadow><sphereGeometry args={[0.09, 10, 8]} /><meshStandardMaterial color="#b39268" roughness={0.92} /></mesh>
+            <mesh position={[0, 0.39, 0.155]}><sphereGeometry args={[0.055, 8, 6]} /><meshStandardMaterial color="#d49e8e" roughness={0.9} /></mesh>
+            <mesh position={[0, 0.22, -0.22]} rotation={[0.9, 0, 0]}><capsuleGeometry args={[0.022, 0.28, 3, 6]} /><meshStandardMaterial color="#8a6e4b" roughness={0.95} /></mesh>
+          </group>
+        );
+      })}
     </group>
   );
 }
@@ -1875,50 +1967,206 @@ function DurbarPlazaLife({ center, collides }: { center: [number, number]; colli
           </group>
         )
       ))}
-      {/* Traditional Basantapur Newari rest pavilion (pati) */}
+      {/* Traditional Basantapur Newari rest pavilion (pati) + temple monkeys */}
       <YatraProp name="pati_square_pavilion" x={cx - 2} y={shrineY} z={cz - 18} yaw={0} />
+      <PlazaMonkeys center={center} />
     </group>
   );
 }
 
-function TerrainMesh({ terrain, texture, bumpMap }: { terrain: TerrainData | null; texture: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }) {
-  const geometry = useMemo(() => {
+function TerrainMesh({ terrain, texture, bumpMap, localTexture, localBumpMap, focus }: {
+  terrain: TerrainData | null;
+  texture: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  localTexture: THREE.CanvasTexture;
+  localBumpMap: THREE.CanvasTexture;
+  focus: { x: number; z: number };
+}) {
+  // Two-tier DEM terrain:
+  //   1) Full-resolution 25 m patch (±750 m around player = ~7k tris, exact road/building height)
+  //   2) Coarse full-valley skirt (stride 6 = ~32k tris) so hills/horizons remain intact
+  // Cuts vertex count from 1,155,796 tris down to ~39,000 tris (~30× speedup) with zero local error.
+  const localGeometry = useMemo(() => {
     if (!terrain) return null;
-    const geo = new THREE.PlaneGeometry((terrain.cols - 1) * terrain.step, (terrain.rows - 1) * terrain.step, terrain.cols - 1, terrain.rows - 1);
+    const halfCells = 24;
+    const sub = 2; // 12.5 m mesh spacing sampled from groundHeight() so steep hills match physics within ~5 cm
+    const centerCol = THREE.MathUtils.clamp(Math.round((focus.x - terrain.minX) / terrain.step), 0, terrain.cols - 1);
+    const centerRow = THREE.MathUtils.clamp(Math.round((focus.z - terrain.minZ) / terrain.step), 0, terrain.rows - 1);
+    const c0 = Math.max(0, centerCol - halfCells);
+    const c1 = Math.min(terrain.cols - 1, centerCol + halfCells);
+    const r0 = Math.max(0, centerRow - halfCells);
+    const r1 = Math.min(terrain.rows - 1, centerRow + halfCells);
+    const baseSegX = c1 - c0;
+    const baseSegZ = r1 - r0;
+    if (baseSegX < 2 || baseSegZ < 2) return null;
+    const segX = baseSegX * sub;
+    const segZ = baseSegZ * sub;
+    const geo = new THREE.PlaneGeometry(baseSegX * terrain.step, baseSegZ * terrain.step, segX, segZ);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) pos.setY(i, terrain.heights[i] ?? 0);
+    const cols = segX + 1;
+    const rows = segZ + 1;
+    const startX = terrain.minX + c0 * terrain.step;
+    const startZ = terrain.minZ + r0 * terrain.step;
+    const subStep = terrain.step / sub;
+    for (let rz = 0; rz < rows; rz++) {
+      const wz = startZ + rz * subStep;
+      for (let cx = 0; cx < cols; cx++) {
+        const wx = startX + cx * subStep;
+        pos.setY(rz * cols + cx, groundHeight(wx, wz));
+      }
+    }
     geo.computeVertexNormals();
-    return geo;
-  }, [terrain]);
-  useEffect(() => () => geometry?.dispose(), [geometry]);
-  if (!terrain || !geometry) return null;
-  const cx = terrain.minX + ((terrain.cols - 1) * terrain.step) / 2;
-  const cz = terrain.minZ + ((terrain.rows - 1) * terrain.step) / 2;
+    const localNorms = geo.attributes.normal as THREE.BufferAttribute;
+    const localColors = new Float32Array(pos.count * 3);
+    const colGrassRich = new THREE.Color('#8ea56c');
+    const colGrassWarm = new THREE.Color('#a7af7c');
+    const colSlope = new THREE.Color('#778c5d');
+    const tmpLocal = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const wx = startX + (i % cols) * subStep;
+      const wz = startZ + Math.floor(i / cols) * subStep;
+      const patch = 0.5 + 0.5 * Math.sin(wx * 0.045) * Math.cos(wz * 0.045);
+      const slope = THREE.MathUtils.clamp((1 - Math.abs(localNorms.getY(i))) * 2.5, 0, 1);
+      tmpLocal.copy(colGrassRich).lerp(colGrassWarm, patch).lerp(colSlope, slope);
+      localColors[i * 3] = tmpLocal.r;
+      localColors[i * 3 + 1] = tmpLocal.g;
+      localColors[i * 3 + 2] = tmpLocal.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(localColors, 3));
+    const wx = terrain.minX + (c0 + baseSegX / 2) * terrain.step;
+    const wz = terrain.minZ + (r0 + baseSegZ / 2) * terrain.step;
+    return { geo, wx, wz };
+  }, [terrain, focus.x, focus.z]);
+
+  const valleyGeometry = useMemo(() => {
+    if (!terrain) return null;
+    const stride = 6;
+    const segX = Math.max(1, Math.floor((terrain.cols - 1) / stride));
+    const segZ = Math.max(1, Math.floor((terrain.rows - 1) / stride));
+    const width = segX * stride * terrain.step;
+    const depth = segZ * stride * terrain.step;
+    const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const cols = segX + 1;
+    const rows = segZ + 1;
+    for (let rz = 0; rz < rows; rz++) {
+      const tr = Math.min(terrain.rows - 1, rz * stride);
+      for (let cx = 0; cx < cols; cx++) {
+        const tc = Math.min(terrain.cols - 1, cx * stride);
+        const wx = terrain.minX + tc * terrain.step;
+        const wz = terrain.minZ + tr * terrain.step;
+        // Depress underneath the exact local patch to eliminate Z-fighting.
+        const dist = Math.max(Math.abs(wx - focus.x), Math.abs(wz - focus.z));
+        const offset = dist < 820 ? -2.2 : 0;
+        pos.setY(rz * cols + cx, (terrain.heights[tr * terrain.cols + tc] ?? 0) + offset);
+      }
+    }
+    geo.computeVertexNormals();
+    // Relief-shaded vertex colors: warm urban valley basin -> olive forested hills -> slate ridges.
+    const norms = geo.attributes.normal as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const colBasin = new THREE.Color('#c8bfb1');
+    const colForest = new THREE.Color('#839471');
+    const colRidge = new THREE.Color('#8c969c');
+    const tmp = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const h = pos.getY(i);
+      const slope = 1 - Math.abs(norms.getY(i));
+      const hillFactor = THREE.MathUtils.clamp((h - 18) / 140 + slope * 1.4, 0, 1);
+      const ridgeFactor = THREE.MathUtils.clamp((h - 240) / 360, 0, 1);
+      tmp.copy(colBasin).lerp(colForest, hillFactor).lerp(colRidge, ridgeFactor);
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const wx = terrain.minX + (segX * stride * terrain.step) / 2;
+    const wz = terrain.minZ + (segZ * stride * terrain.step) / 2;
+    return { geo, wx, wz };
+  }, [terrain, focus.x, focus.z]);
+
+  useEffect(() => () => { localGeometry?.geo.dispose(); }, [localGeometry]);
+  useEffect(() => () => { valleyGeometry?.geo.dispose(); }, [valleyGeometry]);
+  if (!terrain || !localGeometry || !valleyGeometry) return null;
   return (
-    <mesh geometry={geometry} position={[cx, 0, cz]} receiveShadow>
-      <meshStandardMaterial map={texture} bumpMap={bumpMap} bumpScale={0.045} roughness={1} />
-    </mesh>
+    <group>
+      <mesh geometry={valleyGeometry.geo} position={[valleyGeometry.wx, 0, valleyGeometry.wz]}>
+        <meshStandardMaterial vertexColors map={texture} bumpMap={bumpMap} bumpScale={0.14} roughness={0.96} envMapIntensity={0.45} />
+      </mesh>
+      <mesh geometry={localGeometry.geo} position={[localGeometry.wx, 0, localGeometry.wz]} receiveShadow>
+        <meshStandardMaterial vertexColors map={localTexture} bumpMap={localBumpMap} bumpScale={0.18} roughness={0.96} envMapIntensity={0.45} />
+      </mesh>
+    </group>
   );
 }
 
-function Water({ items }: { items: ChunkWater[] }) {
+// Rotation that lays a XY-plane geometry (Reflector expects local normal +Z)
+// flat onto the XZ ground plane (world normal +Y).
+const FLAT_ROTATION: [number, number, number] = [-Math.PI / 2, 0, 0];
+
+function PlanarReflection({ geometry, y }: { geometry: THREE.BufferGeometry; y: number }) {
+  const scene = useThree((state) => state.scene);
+  useEffect(() => {
+    const reflector = new Reflector(geometry, { clipBias: 0.003, textureWidth: 256, textureHeight: 256 });
+    reflector.rotation.set(FLAT_ROTATION[0], FLAT_ROTATION[1], FLAT_ROTATION[2]);
+    reflector.position.set(0, y, 0);
+    reflector.frustumCulled = false;
+    scene.add(reflector);
+    return () => {
+      scene.remove(reflector);
+      reflector.dispose();
+    };
+  }, [geometry, y, scene]);
+  return null;
+}
+
+function WaterBody({ w, reflect }: { w: ChunkWater; reflect: boolean }) {
+  const geo = useMemo(() => {
+    const shape = new THREE.Shape();
+    w.pts.forEach(([x, z], i) => (i === 0 ? shape.moveTo(x, -z) : shape.lineTo(x, -z)));
+    shape.closePath();
+    const g = new THREE.ShapeGeometry(shape);
+    // The Reflector expects the geometry in its local XY plane.
+    const reflectorGeo = g.clone();
+    g.rotateX(-Math.PI / 2);
+    return { geo: g, reflectorGeo };
+  }, [w]);
+  useEffect(() => () => {
+    geo.geo.dispose();
+    geo.reflectorGeo.dispose();
+  }, [geo]);
+  const [cx, cz] = w.pts.reduce<[number, number]>((s, p) => [s[0] + p[0] / w.pts.length, s[1] + p[1] / w.pts.length], [0, 0]);
+  const waterY = groundHeight(cx, cz) + 0.18;
+  return (
+    <group>
+      <mesh geometry={geo.geo} position={[0, waterY, 0]}>
+        <meshStandardMaterial color="#3d6f7a" roughness={0.35} transparent opacity={0.82} side={THREE.DoubleSide} />
+      </mesh>
+      {reflect && !LOW_POWER && <PlanarReflection geometry={geo.reflectorGeo} y={waterY} />}
+    </group>
+  );
+}
+
+function Water({ items, focus }: { items: ChunkWater[]; focus: { x: number; z: number } }) {
+  // Reflect only the single nearest closed water polygon within 180 m so ponds never stack extra full-scene renders.
+  const reflectId = useMemo(() => {
+    let bestId: number | null = null;
+    let bestDist = 180;
+    for (const w of items) {
+      if (!w.closed || w.pts.length < 4) continue;
+      const [cx, cz] = w.pts.reduce<[number, number]>((s, p) => [s[0] + p[0] / w.pts.length, s[1] + p[1] / w.pts.length], [0, 0]);
+      const d = Math.hypot(cx - focus.x, cz - focus.z);
+      if (d < bestDist) { bestDist = d; bestId = w.id; }
+    }
+    return bestId;
+  }, [items, focus.x, focus.z]);
+
   return (
     <group>
       {items.map((w) => {
-        if (w.closed && w.pts.length >= 4) {
-          const shape = new THREE.Shape();
-          w.pts.forEach(([x, z], i) => (i === 0 ? shape.moveTo(x, -z) : shape.lineTo(x, -z)));
-          shape.closePath();
-          const geo = new THREE.ShapeGeometry(shape);
-          geo.rotateX(-Math.PI / 2);
-          const [cx, cz] = w.pts.reduce<[number, number]>((s, p) => [s[0] + p[0] / w.pts.length, s[1] + p[1] / w.pts.length], [0, 0]);
-          return (
-            <mesh key={w.id} geometry={geo} position={[0, groundHeight(cx, cz) + 0.18, 0]}>
-              <meshStandardMaterial color="#3d6f7a" roughness={0.35} transparent opacity={0.82} side={THREE.DoubleSide} />
-            </mesh>
-          );
-        }
+        if (w.closed && w.pts.length >= 4) return <WaterBody key={w.id} w={w} reflect={w.id === reflectId} />;
         return (
           <group key={w.id}>
             {w.pts.slice(1).map((p, i) => {
@@ -1943,31 +2191,36 @@ function makeSoilTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  // Natural Kathmandu valley earth, dry grass, and fine gravel — looks grounded
-  // across both flat valley areas and steep hillsides like Swayambhunath.
-  ctx.fillStyle = '#8b8372';
+  // Natural Kathmandu valley turf, clover, and packed earth-stone ground.
+  ctx.fillStyle = '#5e7344';
   ctx.fillRect(0, 0, 512, 512);
   const patches = [
-    'rgba(104, 114, 78, 0.24)',
-    'rgba(148, 134, 108, 0.24)',
-    'rgba(122, 114, 96, 0.22)',
-    'rgba(88, 96, 68, 0.18)',
+    'rgba(78, 102, 52, 0.34)',
+    'rgba(106, 122, 68, 0.28)',
+    'rgba(128, 118, 92, 0.22)',
+    'rgba(62, 84, 44, 0.26)',
   ];
-  for (let i = 0; i < 320; i++) {
+  for (let i = 0; i < 420; i++) {
     ctx.fillStyle = patches[i % patches.length];
     const x = (i * 83.7) % 512;
     const y = (i * 141.3) % 512;
-    const rx = 18 + (i % 7) * 9;
-    const ry = 14 + (i % 5) * 8;
+    const rx = 14 + (i % 7) * 8;
+    const ry = 10 + (i % 5) * 7;
     ctx.beginPath();
     ctx.ellipse(x, y, rx, ry, (i % 6) * 0.5, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (let i = 0; i < 9500; i++) {
+  for (let i = 0; i < 12000; i++) {
     const x = (i * 73.17) % 512;
     const y = (i * 137.31) % 512;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(64,58,46,0.16)' : i % 3 === 1 ? 'rgba(186,174,148,0.14)' : 'rgba(92,102,68,0.14)';
-    ctx.fillRect(x, y, 2, 2);
+    ctx.fillStyle = i % 4 === 0
+      ? 'rgba(54, 74, 36, 0.24)'
+      : i % 4 === 1
+        ? 'rgba(132, 148, 86, 0.2)'
+        : i % 4 === 2
+          ? 'rgba(146, 134, 108, 0.16)'
+          : 'rgba(84, 106, 56, 0.22)';
+    ctx.fillRect(x, y, 2, 3);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -1997,13 +2250,13 @@ function makeSoilBumpTexture() {
   return texture;
 }
 
-function GrassCover({ roads, buildings, focus }: { roads: OSMWay[]; buildings: OSMWay[]; focus: { x: number; z: number } }) {
+function GrassCover({ roads, buildings, focus, terrainReady }: { roads: OSMWay[]; buildings: OSMWay[]; focus: { x: number; z: number }; terrainReady?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const placements = useMemo(() => {
-    const radius = LOW_POWER ? 66 : 108;
+    const radius = LOW_POWER ? 64 : 102;
     const roadSegments = roads.flatMap((road) => {
       const points = (road.geometry ?? []).map(localPoint);
-      return points.slice(1).map((point, index) => ({ a: points[index], b: point, half: roadWidth(road) / 2 + 2.2 }));
+      return points.slice(1).map((point, index) => ({ a: points[index], b: point, half: roadWidth(road) / 2 + 1.15 }));
     });
     const clearOfRoad = (x: number, z: number) => roadSegments.every(({ a, b, half }) => {
       const dx = b[0] - a[0], dz = b[1] - a[1];
@@ -2011,7 +2264,7 @@ function GrassCover({ roads, buildings, focus }: { roads: OSMWay[]; buildings: O
       return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t)) > half;
     });
     const out: Array<{ x: number; z: number; size: number; tone: number; yaw: number }> = [];
-    const spacing = LOW_POWER ? 9.5 : 7.2;
+    const spacing = LOW_POWER ? 3.8 : 2.6;
     const startX = Math.floor((focus.x - radius) / spacing);
     const endX = Math.ceil((focus.x + radius) / spacing);
     const startZ = Math.floor((focus.z - radius) / spacing);
@@ -2019,81 +2272,99 @@ function GrassCover({ roads, buildings, focus }: { roads: OSMWay[]; buildings: O
     for (let cellX = startX; cellX <= endX; cellX++) for (let cellZ = startZ; cellZ <= endZ; cellZ++) {
       const key = (cellX * 73856093) ^ (cellZ * 19349663);
       const rand = (n: number) => { const v = Math.sin(key * 0.00017 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
-      if (rand(1) < 0.72) continue;
-      const x = (cellX + 0.5) * spacing + (rand(2) - 0.5) * spacing;
-      const z = (cellZ + 0.5) * spacing + (rand(3) - 0.5) * spacing;
-      if (Math.hypot(x - focus.x, z - focus.z) > radius || !clearOfRoad(x, z) || collidesWithBuildings(x, z, buildings, 1.3)) continue;
+      if (rand(1) < 0.35) continue;
+      const x = (cellX + 0.5) * spacing + (rand(2) - 0.5) * spacing * 0.9;
+      const z = (cellZ + 0.5) * spacing + (rand(3) - 0.5) * spacing * 0.9;
+      if (Math.hypot(x - focus.x, z - focus.z) > radius || !clearOfRoad(x, z) || collidesWithBuildings(x, z, buildings, 0.95)) continue;
       const slope = Math.abs(groundHeight(x + 0.8, z) - groundHeight(x - 0.8, z)) + Math.abs(groundHeight(x, z + 0.8) - groundHeight(x, z - 0.8));
-      if (slope > 0.9) continue;
-      out.push({ x, z, size: 0.48 + rand(4) * 0.42, tone: rand(5), yaw: rand(6) * Math.PI });
-      if (out.length >= (LOW_POWER ? 180 : 420)) return out;
+      if (slope > 1.15) continue;
+      out.push({ x, z, size: 0.72 + rand(4) * 0.55, tone: rand(5), yaw: rand(6) * Math.PI });
+      if (out.length >= (LOW_POWER ? 450 : 1200)) return out;
     }
     return out;
-  }, [roads, buildings, focus]);
+  }, [roads, buildings, focus, terrainReady]);
   useEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
     const blade = new THREE.Object3D();
-    const colors = ['#526936', '#718347', '#8a9250', '#465b35', '#a09a58'];
+    const colors = ['#4b6e32', '#5f823c', '#749449', '#3f5f2b', '#879f50'];
     placements.forEach(({ x, z, size, tone, yaw }, i) => {
-      for (let k = 0; k < 4; k++) {
-        blade.position.set(x, groundHeight(x, z) + 0.02, z);
-        blade.rotation.set(0, yaw + k * Math.PI / 4, 0);
-        blade.scale.set(size, size * (0.78 + k * 0.08), size);
+      const baseY = groundHeight(x, z) + 0.01;
+      for (let k = 0; k < 3; k++) {
+        blade.position.set(x, baseY, z);
+        blade.rotation.set(0, yaw + k * (Math.PI / 3), 0);
+        blade.scale.set(size, size * (0.82 + k * 0.12), size);
         blade.updateMatrix();
-        const index = i * 4 + k;
+        const index = i * 3 + k;
         mesh.setMatrixAt(index, blade.matrix);
         mesh.setColorAt(index, new THREE.Color(colors[(Math.floor(tone * 10) + k) % colors.length]));
       }
     });
-    mesh.count = placements.length * 4;
+    mesh.count = placements.length * 3;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }, [placements]);
   const geometry = useMemo(() => {
-    // Low rounded ground-cover tuft instead of tall pointy spikes.
+    // 3-blade fanned grass clump per quad so roadside & field grass reads naturally in 3D.
     const result = new THREE.BufferGeometry();
     result.setAttribute('position', new THREE.Float32BufferAttribute([
-      -0.16, 0, 0, 0.16, 0, 0, -0.14, 0.12, 0, 0.14, 0.12, 0, 0, 0.21, 0,
+      -0.18, 0, 0,  -0.06, 0, 0,  -0.22, 0.28, 0.03,
+      -0.05, 0, 0,   0.05, 0, 0,   0.00, 0.36, -0.02,
+       0.06, 0, 0,   0.18, 0, 0,   0.22, 0.26, 0.03,
     ], 3));
-    result.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3]);
+    result.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8]);
     result.computeVertexNormals();
     return result;
   }, []);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  return <instancedMesh ref={ref} args={[geometry, undefined, Math.max(1, placements.length * 4)]} count={placements.length * 4} frustumCulled={false}>
-    <meshStandardMaterial roughness={1} side={THREE.DoubleSide} />
+  return <instancedMesh ref={ref} args={[geometry, undefined, Math.max(1, placements.length * 3)]} count={placements.length * 3} frustumCulled={false}>
+    <meshStandardMaterial roughness={0.95} side={THREE.DoubleSide} />
   </instancedMesh>;
 }
 
-function Ground({ roads, terrain, roadRoughness = 0.92, asphaltPbr, cobblePbr }: { roads: OSMWay[]; terrain: TerrainData | null; roadRoughness?: number; asphaltPbr: PbrTextureSet; cobblePbr: PbrTextureSet }) {
-  const { texture, terrainTexture, bumpTexture, terrainBumpTexture } = useMemo(() => {
+function Ground({ roads, terrain, focus, roadRoughness = 0.92, asphaltPbr, cobblePbr }: { roads: OSMWay[]; terrain: TerrainData | null; focus: { x: number; z: number }; roadRoughness?: number; asphaltPbr: PbrTextureSet; cobblePbr: PbrTextureSet }) {
+  const { texture, terrainTexture, localTerrainTexture, bumpTexture, terrainBumpTexture, localTerrainBumpTexture } = useMemo(() => {
     const flat = makeSoilTexture();
     flat.repeat.set(3600, 3600); // ~11 m per tile (~1.3 m realistic courtyard slabs)
     const terr = flat.clone();
     if (terrain) terr.repeat.set(Math.max(80, ((terrain.cols - 1) * terrain.step) / 10), Math.max(80, ((terrain.rows - 1) * terrain.step) / 10));
+    const localTerr = flat.clone();
+    localTerr.repeat.set(240, 240);
     const bump = makeSoilBumpTexture();
     bump.repeat.copy(flat.repeat);
     const terrainBump = bump.clone();
     terrainBump.repeat.copy(terr.repeat);
-    return { texture: flat, terrainTexture: terr, bumpTexture: bump, terrainBumpTexture: terrainBump };
+    const localTerrainBump = bump.clone();
+    localTerrainBump.repeat.set(240, 240);
+    return { texture: flat, terrainTexture: terr, localTerrainTexture: localTerr, bumpTexture: bump, terrainBumpTexture: terrainBump, localTerrainBumpTexture: localTerrainBump };
   }, [terrain]);
   useEffect(() => () => {
     texture.dispose();
     if (terrainTexture !== texture) terrainTexture.dispose();
+    if (localTerrainTexture !== texture) localTerrainTexture.dispose();
     bumpTexture.dispose();
     terrainBumpTexture.dispose();
-  }, [texture, terrainTexture, bumpTexture, terrainBumpTexture]);
+    localTerrainBumpTexture.dispose();
+  }, [texture, terrainTexture, localTerrainTexture, bumpTexture, terrainBumpTexture, localTerrainBumpTexture]);
 
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[2600, -0.15, -3100]} receiveShadow>
-        <planeGeometry args={[40000, 40000]} />
-        <meshStandardMaterial map={texture} bumpMap={bumpTexture} bumpScale={0.045} roughness={1} />
-      </mesh>
-      <TerrainMesh terrain={terrain} texture={terrainTexture} bumpMap={terrainBumpTexture} />
+      {!terrain && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[2600, -0.15, -3100]} receiveShadow>
+          <planeGeometry args={[40000, 40000]} />
+          <meshStandardMaterial map={texture} bumpMap={bumpTexture} bumpScale={0.045} roughness={1} />
+        </mesh>
+      )}
+      <TerrainMesh
+        terrain={terrain}
+        texture={terrainTexture}
+        bumpMap={terrainBumpTexture}
+        localTexture={localTerrainTexture}
+        localBumpMap={localTerrainBumpTexture}
+        focus={focus}
+      />
       {roads.map((road) => (
-        <Road key={road.id} way={road} roughness={roadRoughness} asphaltPbr={asphaltPbr} cobblePbr={cobblePbr} />
+        <Road key={road.id} way={road} roughness={roadRoughness} asphaltPbr={asphaltPbr} cobblePbr={cobblePbr} terrainReady={Boolean(terrain)} />
       ))}
       <RoadJunctions roads={roads} terrain={terrain} roughness={roadRoughness} asphaltPbr={asphaltPbr} />
     </group>
@@ -2190,19 +2461,21 @@ function CockpitOverlay({ rootRef }: { rootRef: React.MutableRefObject<THREE.Gro
   );
 }
 
-function Vehicle({ dusk, hideRider, showCockpit, rootRef }: { dusk: boolean; hideRider?: boolean; showCockpit?: boolean; rootRef: React.MutableRefObject<THREE.Group | null> }) {
+function Vehicle({ lit, hideRider, showCockpit, rootRef }: { lit: boolean; hideRider?: boolean; showCockpit?: boolean; rootRef: React.MutableRefObject<THREE.Group | null> }) {
+  const vehicleId = useGame((s) => s.bikeVariant);
+  const spec = getVehicleSpec(vehicleId);
   return (
     <group>
-      {/* Ground contact shadow disc so the bike always sits planted on the road even on LOW_POWER */}
-      <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[0.72, 1.35, 1]}>
+      {/* Ground contact shadow scaled to the active vehicle's actual footprint */}
+      <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[Math.max(0.6, spec.width * 0.65), Math.max(1.2, spec.length * 0.58), 1]}>
         <circleGeometry args={[0.92, 18]} />
-        <meshBasicMaterial color="#0b0c0e" transparent opacity={0.28} depthWrite={false} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
+        <meshBasicMaterial color="#0b0c0e" transparent opacity={0.3} depthWrite={false} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
       </mesh>
       <Suspense fallback={null}>
-        <BikeModel includeRider={!hideRider} yOffset={0} />
+        <BikeModel includeRider={!hideRider && spec.showRider} yOffset={0} />
       </Suspense>
-      {showCockpit && <CockpitOverlay rootRef={rootRef} />}
-      {dusk && <pointLight position={[0, 1.35, 3.8]} intensity={24} distance={44} decay={1.5} color="#ffe2a6" />}
+      {showCockpit && spec.showRider && <CockpitOverlay rootRef={rootRef} />}
+      {lit && <pointLight position={[0, Math.min(1.6, spec.height * 0.72), spec.headlightZ + 2.8]} intensity={32} distance={54} decay={1.4} color="#ffe2a6" />}
     </group>
   );
 }
@@ -2245,6 +2518,24 @@ type LightingPreset = {
 };
 
 const LIGHTING: Record<TimeOfDay, LightingPreset> = {
+  sunrise: {
+    sky: '#e5b299',
+    skyZenith: '#6d83a8',
+    skyHorizon: '#ffd2a8',
+    fog: '#d8b7aa',
+    fogNear: 210,
+    fogFar: 1550,
+    ambient: '#f2c8b8',
+    ambientIntensity: 0.44,
+    hemiSky: '#ffd3b5',
+    hemiGround: '#594a42',
+    hemiIntensity: 0.72,
+    sun: '#ffb97d',
+    sunIntensity: 2.35,
+    sunPos: [145, 24, 55],
+    skyAtmosphere: { turbidity: 6.2, rayleigh: 1.8, mieCoefficient: 0.0055, mieDirectionalG: 0.85 },
+    post: { bloomStrength: 0.11, bloomThreshold: 1.28, exposure: 1.0, contrast: 1.04, saturation: 1.08, sunGlow: 0.08, sunTint: '#ffbe8d' },
+  },
   morning: {
     sky: '#7aa9d6',
     skyZenith: '#77a9d8',
@@ -2263,41 +2554,76 @@ const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     skyAtmosphere: { turbidity: 2.4, rayleigh: 0.9, mieCoefficient: 0.0020, mieDirectionalG: 0.76 },
     post: { bloomStrength: 0.07, bloomThreshold: 1.4, exposure: 1.0, contrast: 1.04, saturation: 1.03, sunGlow: 0.03, sunTint: '#fff2d8' },
   },
+  afternoon: {
+    sky: '#6d9ed1',
+    skyZenith: '#568bc4',
+    skyHorizon: '#dbe6f0',
+    fog: '#c7d5e0',
+    fogNear: 280,
+    fogFar: 1850,
+    ambient: '#e8f0f9',
+    ambientIntensity: 0.5,
+    hemiSky: '#b7d8f7',
+    hemiGround: '#726a5e',
+    hemiIntensity: 0.86,
+    sun: '#fff9ec',
+    sunIntensity: 3.35,
+    sunPos: [55, 138, 42],
+    skyAtmosphere: { turbidity: 2.1, rayleigh: 0.8, mieCoefficient: 0.0018, mieDirectionalG: 0.74 },
+    post: { bloomStrength: 0.06, bloomThreshold: 1.45, exposure: 1.0, contrast: 1.04, saturation: 1.04, sunGlow: 0.025, sunTint: '#fff6e4' },
+  },
   golden: {
-    sky: '#e9a49a',
-    skyZenith: '#c18eaa',
-    skyHorizon: '#ffd0a4',
-    fog: '#d7a19a',
-    fogNear: 230,
-    fogFar: 1550,
-    ambient: '#f0bba9',
-    ambientIntensity: 0.48,
-    hemiSky: '#ffd0b5',
-    hemiGround: '#66514a',
-    hemiIntensity: 0.78,
-    sun: '#ffb06e',
-    sunIntensity: 3.15,
-    sunPos: [72, 22, 112],
-    skyAtmosphere: { turbidity: 7.5, rayleigh: 2.1, mieCoefficient: 0.0075, mieDirectionalG: 0.88 },
-    post: { bloomStrength: 0.12, bloomThreshold: 1.26, exposure: 1.03, contrast: 1.05, saturation: 1.1, sunGlow: 0.09, sunTint: '#ffad7b' },
+    sky: '#d9b19c',
+    skyZenith: '#7d92b2',
+    skyHorizon: '#f8d2aa',
+    fog: '#cbb3a8',
+    fogNear: 240,
+    fogFar: 1650,
+    ambient: '#dfe2ea',
+    ambientIntensity: 0.44,
+    hemiSky: '#c8d6eb',
+    hemiGround: '#5f5349',
+    hemiIntensity: 0.72,
+    sun: '#ffcb8e',
+    sunIntensity: 3.1,
+    sunPos: [82, 26, 112],
+    skyAtmosphere: { turbidity: 4.5, rayleigh: 1.5, mieCoefficient: 0.0045, mieDirectionalG: 0.84 },
+    post: { bloomStrength: 0.1, bloomThreshold: 1.18, exposure: 1.01, contrast: 1.06, saturation: 1.04, sunGlow: 0.07, sunTint: '#ffd39d' },
   },
   dusk: {
-    sky: '#dd958f',
-    skyZenith: '#77738b',
-    skyHorizon: '#f6ac91',
-    fog: '#b67f7a',
-    fogNear: 175,
-    fogFar: 1350,
-    ambient: '#efb7a3',
-    ambientIntensity: 0.52,
-    hemiSky: '#ffc4a4',
-    hemiGround: '#493b37',
-    hemiIntensity: 0.68,
-    sun: '#ffac79',
-    sunIntensity: 2.45,
-    sunPos: [72, 18, 112],
-    skyAtmosphere: { turbidity: 8, rayleigh: 1.9, mieCoefficient: 0.0065, mieDirectionalG: 0.86 },
-    post: { bloomStrength: 0.15, bloomThreshold: 1.22, exposure: 1.04, contrast: 1.05, saturation: 1.1, sunGlow: 0.1, sunTint: '#ff9d78' },
+    sky: '#8b8ca6',
+    skyZenith: '#4b5878',
+    skyHorizon: '#d9a48c',
+    fog: '#988c94',
+    fogNear: 195,
+    fogFar: 1450,
+    ambient: '#b8c0d4',
+    ambientIntensity: 0.46,
+    hemiSky: '#a8b8d8',
+    hemiGround: '#3f3834',
+    hemiIntensity: 0.62,
+    sun: '#ffb884',
+    sunIntensity: 2.25,
+    sunPos: [76, 20, 114],
+    skyAtmosphere: { turbidity: 5.5, rayleigh: 1.6, mieCoefficient: 0.005, mieDirectionalG: 0.84 },
+    post: { bloomStrength: 0.14, bloomThreshold: 1.05, exposure: 0.99, contrast: 1.07, saturation: 1.02, sunGlow: 0.08, sunTint: '#ffbd8a' },
+  },
+  night: {
+    sky: '#10182b',
+    skyZenith: '#0a0f1f',
+    skyHorizon: '#233252',
+    fog: '#141e33',
+    fogNear: 120,
+    fogFar: 820,
+    ambient: '#4a5f88',
+    ambientIntensity: 0.34,
+    hemiSky: '#3b5280',
+    hemiGround: '#1c1916',
+    hemiIntensity: 0.36,
+    sun: '#9fb8e8',
+    sunIntensity: 0.55,
+    sunPos: [-90, 95, -60],
+    post: { bloomStrength: 0.24, bloomThreshold: 0.92, exposure: 0.96, contrast: 1.08, saturation: 0.94, sunGlow: 0, sunTint: '#9fb8e8' },
   },
 };
 
@@ -2312,6 +2638,24 @@ function SceneLighting({
   const sunRef = useRef<THREE.DirectionalLight>(null);
   const skyRef = useRef<THREE.Mesh>(null);
   const sunDiscRef = useRef<THREE.Group>(null);
+  const starsRef = useRef<THREE.Points>(null);
+  const isNight = !preset.skyAtmosphere;
+  const starGeo = useMemo(() => {
+    const count = 420;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.18 + Math.random() * 0.82);
+      const r = 1320;
+      pos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      pos[i * 3 + 1] = Math.cos(phi) * r;
+      pos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return g;
+  }, []);
+  useEffect(() => () => starGeo.dispose(), [starGeo]);
   const target = useMemo(() => new THREE.Object3D(), []);
   const sunDirection = useMemo(() => new THREE.Vector3(...preset.sunPos).normalize(), [preset.sunPos]);
   const skyGeometry = useMemo(() => {
@@ -2345,6 +2689,7 @@ function SceneLighting({
     target.position.set(p.x, ground, p.z);
     target.updateMatrixWorld();
     skyRef.current?.position.set(p.x, ground, p.z);
+    starsRef.current?.position.set(p.x, ground, p.z);
     sunDiscRef.current?.position.set(p.x + sunDirection.x * 700, ground + sunDirection.y * 700, p.z + sunDirection.z * 700);
   });
 
@@ -2359,26 +2704,31 @@ function SceneLighting({
         color={preset.sun}
         castShadow
         shadow-mapSize={LOW_POWER ? [512, 512] : [2048, 2048]}
-        shadow-radius={LOW_POWER ? 2 : 3}
-        shadow-camera-left={-90}
-        shadow-camera-right={90}
-        shadow-camera-top={90}
-        shadow-camera-bottom={-90}
-        shadow-bias={-0.00015}
-        shadow-normalBias={0.025}
+        shadow-radius={LOW_POWER ? 2 : 3.5}
+        shadow-camera-left={-65}
+        shadow-camera-right={65}
+        shadow-camera-top={65}
+        shadow-camera-bottom={-65}
+        shadow-bias={-0.00018}
+        shadow-normalBias={0.028}
       />
       <primitive object={target} />
       <mesh ref={skyRef} geometry={skyGeometry} renderOrder={-1000} frustumCulled={false}>
         <meshBasicMaterial vertexColors side={THREE.BackSide} depthWrite={false} toneMapped={false} />
       </mesh>
+      {isNight && (
+        <points ref={starsRef} geometry={starGeo} frustumCulled={false}>
+          <pointsMaterial color="#dce8ff" size={3.2} sizeAttenuation={false} transparent opacity={0.85} depthWrite={false} />
+        </points>
+      )}
       <group ref={sunDiscRef}>
         <mesh>
           <sphereGeometry args={[40, 16, 12]} />
-          <meshBasicMaterial color={preset.sun} transparent opacity={0.14} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color={preset.sun} transparent opacity={isNight ? 0.08 : 0.14} depthWrite={false} toneMapped={false} />
         </mesh>
         <mesh>
-          <sphereGeometry args={[5, 16, 12]} />
-          <meshBasicMaterial color="#fff0d4" toneMapped={false} />
+          <sphereGeometry args={[isNight ? 9 : 5, 16, 12]} />
+          <meshBasicMaterial color={isNight ? '#dce8ff' : '#fff0d4'} toneMapped={false} />
         </mesh>
       </group>
     </>
@@ -2469,7 +2819,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   const widthOfCb = useCallback((r: { tags?: Record<string, string> }) => roadWidth(r as OSMWay), []);
   const deliverySpots = useMemo(() => {
     const spots: Record<string, { x: number; z: number; coord: Coordinates; name: string }> = {};
-    for (const [key, place] of Object.entries(DELIVERY_PLACES)) {
+    for (const [key, place] of Object.entries(MISSION_PLACES)) {
       const s = findStreetSpawn(place.coord, bundledFullIndex);
       spots[key] = { x: s.x, z: s.z, coord: place.coord, name: place.name };
     }
@@ -2527,24 +2877,24 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     }
     activeChunkKeys.current = desired;
     const kept = Object.fromEntries(Object.entries(loadedChunksRef.current).filter(([key]) => desired.has(key)));
+    const keptChanged = Object.keys(kept).length !== Object.keys(loadedChunksRef.current).length;
     loadedChunksRef.current = kept;
-    setLoadedChunks(kept);
-    for (const key of desired) {
-      if (loadedChunksRef.current[key] || requestedChunks.current.has(key) || missingChunks.current.has(key)) continue;
-      requestedChunks.current.add(key);
-      void (async () => {
+    if (keptChanged) setLoadedChunks(kept);
+    const toFetch = [...desired].filter((key) => !loadedChunksRef.current[key] && !requestedChunks.current.has(key) && !missingChunks.current.has(key));
+    if (toFetch.length === 0) return;
+    toFetch.forEach((key) => requestedChunks.current.add(key));
+    void (async () => {
+      const batch: Record<string, ChunkPayload> = {};
+      let hadRetryableFailure = false;
+      await Promise.all(toFetch.map(async (key) => {
         let succeeded = false;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             const response = await fetch(`/data/real/chunks/${key}.json`);
-            if (response.status === 404) { missingChunks.current.add(key); break; }
+            if (response.status === 404) { missingChunks.current.add(key); succeeded = true; break; }
             if (!response.ok) throw new Error(`Chunk ${key} returned ${response.status}`);
             const data = await response.json() as ChunkPayload;
-            if (activeChunkKeys.current.has(key)) setLoadedChunks((previous) => {
-              const next = { ...previous, [key]: data };
-              loadedChunksRef.current = next;
-              return next;
-            });
+            if (activeChunkKeys.current.has(key)) batch[key] = data;
             succeeded = true;
             break;
           } catch (error) {
@@ -2553,9 +2903,18 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
           }
         }
         requestedChunks.current.delete(key);
-        if (!succeeded && !missingChunks.current.has(key)) window.setTimeout(() => setChunkFocus((focus) => ({ ...focus })), 1800);
-      })();
-    }
+        if (!succeeded && !missingChunks.current.has(key)) hadRetryableFailure = true;
+      }));
+      const stillDesired = Object.entries(batch).filter(([key]) => activeChunkKeys.current.has(key));
+      if (stillDesired.length > 0) {
+        const next = { ...loadedChunksRef.current, ...Object.fromEntries(stillDesired) };
+        loadedChunksRef.current = next;
+        setLoadedChunks(next);
+      }
+      if (hadRetryableFailure) {
+        window.setTimeout(() => setChunkFocus((focus) => ({ ...focus })), 1800);
+      }
+    })();
   }, [chunkFocus]);
 
   const { realBuildings, realRoads, realWater, chunkLandmarks, realSignals } = useMemo(() => {
@@ -2584,38 +2943,35 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
 
   // Force a minimap resync after streamed chunks change the road index
   useEffect(() => { lastMapSync.current.time = 0; }, [spatialIndex]);
-  const roads = useMemo(() => queryGrid(spatialIndex.roads, chunkFocus.x, chunkFocus.z, LOW_POWER ? 130 : 175), [spatialIndex, chunkFocus]);
+  const roads = useMemo(() => queryGrid(spatialIndex.roads, chunkFocus.x, chunkFocus.z, LOW_POWER ? 140 : 195), [spatialIndex, chunkFocus]);
   const trafficRoads = useMemo(
     () => queryGrid(spatialIndex.roads, chunkFocus.x, chunkFocus.z, 450),
     [spatialIndex, chunkFocus],
   );
   const renderBuildings = useMemo(
-    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 130 : 210)
+    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 160 : 260)
       .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
     [spatialIndex, chunkFocus, roads],
   );
   const detailedBuildings = useMemo(
-    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 52 : 88)
+    () => queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, LOW_POWER ? 62 : 105)
       .filter((building) => !buildingOverlapsMotorRoad(building, roads)),
     [spatialIndex, chunkFocus, roads],
   );
+  // Deterministic ID-only hero selection over the full renderBuildings radius
+  // so a building never changes appearance/swaps models as the player approaches.
+  // Now backed by fast 1.5–9k-tri Kathmandu GLBs (instead of 80k-tri nepal_light_*),
+  // giving rich architectural variety at a fraction of the GPU cost.
   const heroBuildings = useMemo(() => {
+    const mod = LOW_POWER ? 8 : 4;
     return renderBuildings
-      .map((way) => ({ way, facade: facadeOf(way) }))
-      .filter(({ way, facade }) => {
+      .filter((way) => {
         const type = way.tags?.building ?? '';
         const suitable = Boolean(type || way.tags?.shop);
-        return suitable && !isReligious(way.tags ?? {}) && facade !== null
-          && heroHouseEligible(way) && Math.hypot(facade.cx - chunkFocus.x, facade.cz - chunkFocus.z) < (LOW_POWER ? 110 : 130);
-      })
-      .sort((a, b) => {
-        const roadSafeOrder = Number(footprintAwayFromRoads(b.way, roads)) - Number(footprintAwayFromRoads(a.way, roads));
-        if (roadSafeOrder) return roadSafeOrder;
-        return heroBuildingRank(a.way.id) - heroBuildingRank(b.way.id);
-      })
-      .slice(0, LOW_POWER ? 18 : 32)
-      .map(({ way }) => way);
-  }, [renderBuildings, roads, chunkFocus]);
+        if (!suitable || isReligious(way.tags ?? {}) || !heroHouseEligible(way)) return false;
+        return heroBuildingRank(way.id) % mod === 0;
+      });
+  }, [renderBuildings]);
   const heroBuildingIds = useMemo(() => new Set(heroBuildings.map((building) => building.id)), [heroBuildings]);
   const facadeBuildings = useMemo(
     () => detailedBuildings.filter((building) => !heroBuildingIds.has(building.id)),
@@ -2632,10 +2988,12 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
   })), [roads, chunkFocus]);
   const collidesCb = useCallback((x: number, z: number, r: number) => collidesWithBuildings(x, z, treeBuildings, r), [treeBuildings]);
   // Riding surface height: road ribbon sits +0.07 over the terrain mesh, so
-  // the bike must ride at ribbon height on roads to touch, not float/sink.
-  const surfaceAt = (x: number, z: number) => {
+  // the vehicle rides at ribbon height on roads to touch, not float/sink.
+  // Optional pre-queried roads avoid redundant spatial-grid lookups per frame.
+  const surfaceAt = (x: number, z: number, cachedRoads?: OSMWay[]) => {
     let bestDist = Infinity, bestHalf = 0;
-    for (const road of queryGrid(spatialIndex.roads, x, z, 18)) {
+    const list = cachedRoads ?? queryGrid(spatialIndex.roads, x, z, 18);
+    for (const road of list) {
       const pts = road.geometry ?? [];
       for (let i = 1; i < pts.length; i++) {
         const a = localPoint(pts[i - 1]), b = localPoint(pts[i]);
@@ -2645,7 +3003,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         if (d < bestDist) { bestDist = d; bestHalf = roadWidth(road) / 2; }
       }
     }
-    return groundHeight(x, z) + (bestDist <= bestHalf ? 0.075 : 0);
+    return groundHeight(x, z) + (bestDist <= bestHalf ? 0.11 : 0);
   };
 
   const [textureVersion, setTextureVersion] = useState(0);
@@ -2714,10 +3072,13 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     const spawn = findStreetSpawn(destination.coordinates, bundledFullIndex);
     position.current = { x: spawn.x, z: spawn.z, heading: spawn.heading, speed: 0, wheelie: 0, stoppie: 0, lean: 0 };
     footPos.current = { x: spawn.x, z: spawn.z, heading: spawn.heading, speed: 0 };
+    suspension.current = { displacement: 0, velocity: 0 };
     chunkAnchor.current = { x: spawn.x, z: spawn.z };
     setChunkFocus({ x: spawn.x, z: spawn.z });
     setPlayerPosition(geoPoint(spawn.x, spawn.z));
     setSpeed(0);
+    useGame.getState().setGear('N');
+    useGame.getState().setTurnSignal('off');
     setHeading(Math.round(((spawn.heading * 180) / Math.PI + 360) % 360));
     cameraInitialized.current = false;
   }, [destinationId, cityId, setHeading, setPlayerPosition, setSpeed, bundledFullIndex]);
@@ -2766,32 +3127,37 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
 
   const deliveryPhase = useGame((s) => s.deliveryPhase);
   const deliveryOrderIndex = useGame((s) => s.deliveryOrderIndex);
-  // Start delivery orders only when explicitly toggled on from Menu (keeps free-ride clean).
+  const activeMissionId = useGame((s) => s.activeMissionId);
+  const headlightsOn = useGame((s) => s.headlightsOn);
+  const photoZoom = useGame((s) => s.photoZoom);
+  const photoHeight = useGame((s) => s.photoHeight);
+  // Start missions only when explicitly started from Missions panel or Menu.
   useEffect(() => {
     void started;
   }, [started, deliveryPhase, deliveryOrderIndex]);
   const deliverySpot = useMemo(() => {
     if (deliveryPhase !== 'toPickup' && deliveryPhase !== 'delivering') return null;
-    const order = DELIVERY_ORDERS[deliveryOrderIndex % DELIVERY_ORDERS.length];
-    const key = deliveryPhase === 'toPickup' ? order.from : order.to;
+    const mission = getMission(activeMissionId);
+    const key = deliveryPhase === 'toPickup' ? mission.from : mission.to;
     const spot = deliverySpots[key];
     return spot ? { ...spot, key } : null;
-  }, [deliveryPhase, deliveryOrderIndex, deliverySpots]);
+  }, [deliveryPhase, activeMissionId, deliverySpots]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const p = position.current;
     const f = footPos.current;
     const game = useGame.getState();
+    const spec = getVehicleSpec(game.bikeVariant);
     const wCfg = WEATHER_CONFIG[game.weather];
     const elapsed = state.clock.elapsedTime;
 
-    // Optional automatic time-of-day cycle (morning -> golden -> dusk every ~45 s each).
+    // Optional automatic time-of-day cycle across all 6 lighting presets.
     if (started && !game.paused && !game.photoMode && game.autoTimeCycle) {
       autoCycleClock.current += dt;
-      if (autoCycleClock.current > 45) {
+      if (autoCycleClock.current > 40) {
         autoCycleClock.current = 0;
-        const order: TimeOfDay[] = ['morning', 'golden', 'dusk'];
+        const order: TimeOfDay[] = ['sunrise', 'morning', 'afternoon', 'golden', 'dusk', 'night'];
         game.setTimeOfDay(order[(order.indexOf(game.timeOfDay) + 1) % order.length]);
       }
     }
@@ -2822,63 +3188,86 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
 
     if (started && !game.paused && !game.photoMode) {
       if (game.onFoot) {
-        engineSoundUpdate(1200, 0, 0, false);
+        engineSoundUpdate(1200, 0, 0, false, false, false, spec.soundProfile);
         p.speed *= Math.pow(0.02, dt);
         if (Math.abs(p.speed) < 0.05) p.speed = 0;
         p.wheelie *= Math.pow(0.05, dt);
         p.stoppie *= Math.pow(0.05, dt);
         p.lean *= Math.pow(0.05, dt);
 
-        f.heading -= input.turn * 2.1 * dt;
-        const targetSpeed = input.forward * (input.boost ? 5.6 : 3.2);
-        f.speed = THREE.MathUtils.damp(f.speed, targetSpeed, 10, dt);
-        const dx = Math.sin(f.heading) * f.speed * dt;
-        const dz = -Math.cos(f.heading) * f.speed * dt;
-        const obstacles = queryGrid(spatialIndex.buildings, f.x, f.z, 35);
-        if (!collidesWithBuildings(f.x + dx, f.z + dz, obstacles, 0.45)) {
-          f.x = THREE.MathUtils.clamp(f.x + dx, WORLD_MIN_X, WORLD_MAX_X);
-          f.z = THREE.MathUtils.clamp(f.z + dz, WORLD_MIN_Z, WORLD_MAX_Z);
-        } else if (!collidesWithBuildings(f.x + dx, f.z, obstacles, 0.45)) {
-          f.x += dx;
-        } else if (!collidesWithBuildings(f.x, f.z + dz, obstacles, 0.45)) {
-          f.z += dz;
-        } else {
+        if (game.sitting) {
           f.speed = 0;
-        }
-        if (Math.hypot(f.x - chunkAnchor.current.x, f.z - chunkAnchor.current.z) > 70) {
-          chunkAnchor.current = { x: f.x, z: f.z };
-          setChunkFocus({ x: f.x, z: f.z });
+          if (Math.abs(input.forward) > 0.1 || Math.abs(input.turn) > 0.1) game.setSitting(false);
+        } else {
+          f.heading -= input.turn * 2.1 * dt;
+          const targetSpeed = input.forward * (input.boost ? 5.6 : 3.2);
+          f.speed = THREE.MathUtils.damp(f.speed, targetSpeed, 10, dt);
+          const dx = Math.sin(f.heading) * f.speed * dt;
+          const dz = -Math.cos(f.heading) * f.speed * dt;
+          const obstacles = queryGrid(spatialIndex.buildings, f.x, f.z, 35);
+          if (!collidesWithBuildings(f.x + dx, f.z + dz, obstacles, 0.45)) {
+            f.x = THREE.MathUtils.clamp(f.x + dx, WORLD_MIN_X, WORLD_MAX_X);
+            f.z = THREE.MathUtils.clamp(f.z + dz, WORLD_MIN_Z, WORLD_MAX_Z);
+          } else if (!collidesWithBuildings(f.x + dx, f.z, obstacles, 0.45)) {
+            f.x += dx;
+          } else if (!collidesWithBuildings(f.x, f.z + dz, obstacles, 0.45)) {
+            f.z += dz;
+          } else {
+            f.speed = 0;
+          }
+          if (Math.hypot(f.x - chunkAnchor.current.x, f.z - chunkAnchor.current.z) > 70) {
+            chunkAnchor.current = { x: f.x, z: f.z };
+            setChunkFocus({ x: f.x, z: f.z });
+          }
         }
       } else {
+        const lowFuelCap = game.fuelPct <= 0.1 ? 0.35 : 1.0;
         const physicsState: MotorcycleState = {
           speed: p.speed,
           forward: input.forward,
           brake: input.brake,
-          boost: input.boost,
+          boost: input.boost && game.fuelPct > 0.1,
           turn: input.turn,
           wheelie: p.wheelie,
           stoppie: p.stoppie,
           brakeDive: 0,
           wheelieButton: input.wheelie,
           grip: wCfg.grip,
+          tuning: {
+            maxSpeedMs: spec.maxSpeedMs * lowFuelCap,
+            boostSpeedMs: spec.boostSpeedMs * lowFuelCap,
+            maxReverseMs: spec.maxReverseMs,
+            accelMs2: spec.accelMs2 * lowFuelCap,
+            brakeDecelMs2: spec.brakeDecelMs2,
+            turnRateRadS: spec.turnRateRadS,
+            understeerKneeMs: spec.understeerKneeMs,
+            wheelRadius: spec.wheelRadius,
+            canWheelie: spec.canWheelie,
+            leanSign: spec.leanSign,
+            leanScale: spec.leanScale,
+          },
         };
         const physics = updateMotorcyclePhysics(physicsState, suspension.current, dt);
-      p.speed = integrateSpeed(p.speed, physics.acceleration, dt);
-      if (Math.abs(p.speed) < 0.04 && input.forward === 0) p.speed = 0;
-      p.heading -= physics.yawRate * dt;
-      p.wheelie = physics.wheelie;
-      p.stoppie = physics.stoppie;
-      p.lean = physics.leanAngle;
-      engineSoundUpdate(physics.rpm, input.forward, p.speed, true, input.boost, input.brake);
+        p.speed = integrateSpeed(p.speed, physics.acceleration, dt, spec.maxReverseMs, spec.boostSpeedMs + 2);
+        if (Math.abs(p.speed) < 0.04 && input.forward === 0) p.speed = 0;
+        p.heading -= physics.yawRate * dt;
+        p.wheelie = physics.wheelie;
+        p.stoppie = physics.stoppie;
+        p.lean = physics.leanAngle;
+        game.setGear(physics.gear);
+        engineSoundUpdate(physics.rpm, input.forward, p.speed, true, input.boost, input.brake, spec.soundProfile);
 
-      const obstacles = queryGrid(spatialIndex.buildings, p.x, p.z, 8);
-      const bikeCollidesAt = (x: number, z: number) => collidesWithBike(x, z, p.heading, obstacles);
-      // Safety depenetration if ever overlapping a building footprint
-      const wallNow = nearestWallInfo(p.x, p.z, obstacles);
-      if (wallNow.inside) {
-        p.x += wallNow.nx * 0.6;
-        p.z += wallNow.nz * 0.6;
-      }
+        const obstacles = queryGrid(spatialIndex.buildings, p.x, p.z, Math.max(10, spec.length + 4));
+        const bikeCollidesAt = (x: number, z: number) => collidesWithVehicle(x, z, p.heading, obstacles, spec.width, spec.length);
+        // Safety depenetration if switching to a larger vehicle in a narrow alley or clipping a corner.
+        const wallNow = nearestWallInfo(p.x, p.z, obstacles);
+        if (wallNow.inside) {
+          p.x += wallNow.nx * 0.6;
+          p.z += wallNow.nz * 0.6;
+        } else if (wallNow.found && bikeCollidesAt(p.x, p.z)) {
+          p.x += wallNow.nx * 0.18;
+          p.z += wallNow.nz * 0.18;
+        }
 
       const dx = Math.sin(p.heading) * p.speed * dt;
       const dz = -Math.cos(p.heading) * p.speed * dt;
@@ -2964,28 +3353,43 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         }
         if ((ds.deliveryPhase === 'toPickup' || ds.deliveryPhase === 'delivering') && deliverySpot) {
           const dist = Math.hypot(p.x - deliverySpot.x, p.z - deliverySpot.z);
-          if (dist < 6 && Math.abs(p.speed) < 3.5) {
-            const order = DELIVERY_ORDERS[ds.deliveryOrderIndex % DELIVERY_ORDERS.length];
+          if (dist < 8 && Math.abs(p.speed) < 4.5) {
+            const mission = getMission(ds.activeMissionId);
             if (ds.deliveryPhase === 'toPickup') {
-              const from = deliverySpots[order.from], to = deliverySpots[order.to];
-              const leg = from && to ? Math.hypot(to.x - from.x, to.z - from.z) : 400;
-              const limit = THREE.MathUtils.clamp(Math.round((leg / 6.1) * 1.9), 60, 180);
+              const limit = mission.timeLimitSec;
               deliveryTimer.current = limit; deliveryShown.current = limit;
-              ds.advanceToDropoff(DELIVERY_PLACES[order.to].coord, DELIVERY_PLACES[order.to].name, limit);
+              ds.advanceToDropoff(MISSION_PLACES[mission.to].coord, MISSION_PLACES[mission.to].name, limit);
               engineSoundChime('pickup');
+              const b = npcDialogueManager.trigger({
+                nowSec: performance.now() / 1000,
+                npcKey: `mission-pickup-${mission.id}`,
+                trigger: 'mission_pickup',
+                force: true,
+              });
+              if (b) ds.setNpcBubble(b);
             } else {
               const basePts = deliveryTimer.current > 0 ? 100 + Math.ceil(deliveryTimer.current) * 2 : 40;
-              const duskBonus = game.timeOfDay === 'dusk' ? 1.15 : 1.0;
-              const pts = Math.round(basePts * wCfg.bonusMultiplier * duskBonus);
-              ds.completeDropoff(pts);
+              const nightBonus = game.timeOfDay === 'dusk' || game.timeOfDay === 'night' ? 1.18 : 1.0;
+              const mult = wCfg.bonusMultiplier * nightBonus;
+              const pts = Math.round(basePts * mult);
+              const rewardNpr = Math.round(mission.rewardNpr * mult);
+              ds.completeDropoff(pts, rewardNpr);
               engineSoundChime('dropoff');
+              const b = npcDialogueManager.trigger({
+                nowSec: performance.now() / 1000,
+                npcKey: `mission-done-${mission.id}`,
+                trigger: 'mission_complete',
+                npcTypes: mission.kind === 'hospital' ? ['hospital_staff'] : ['delivery_customer'],
+                force: true,
+              });
+              if (b) ds.setNpcBubble(b);
             }
           }
         }
       }
       }
     } else {
-      engineSoundUpdate(getEngineRpm(p.speed), 0, p.speed, false);
+      engineSoundUpdate(getEngineRpm(p.speed), 0, p.speed, false, false, false, spec.soundProfile);
       p.speed *= Math.pow(0.02, dt);
       if (Math.abs(p.speed) < 0.05) p.speed = 0;
       p.wheelie *= Math.pow(0.05, dt);
@@ -2999,15 +3403,17 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     const activeHeading = game.onFoot ? f.heading : p.heading;
     const activeSpeed = game.onFoot ? f.speed : p.speed;
 
-    const groundY = surfaceAt(p.x, p.z);
+    // Cache one road grid lookup per frame for surface height & slope sampling.
+    const surfaceRoads = queryGrid(spatialIndex.roads, p.x, p.z, 22);
+    const groundY = surfaceAt(p.x, p.z, surfaceRoads);
     const activeGroundY = game.onFoot ? surfaceAt(f.x, f.z) : groundY;
     if (root.current) {
       const forwardX = Math.sin(p.heading), forwardZ = -Math.cos(p.heading);
       const rightX = Math.cos(p.heading), rightZ = Math.sin(p.heading);
       const pitchTarget = game.onFoot ? 0 : THREE.MathUtils.clamp(
         -Math.atan2(
-          surfaceAt(p.x + forwardX * 0.9, p.z + forwardZ * 0.9)
-            - surfaceAt(p.x - forwardX * 0.9, p.z - forwardZ * 0.9),
+          surfaceAt(p.x + forwardX * 0.9, p.z + forwardZ * 0.9, surfaceRoads)
+            - surfaceAt(p.x - forwardX * 0.9, p.z - forwardZ * 0.9, surfaceRoads),
           1.8,
         ),
         -0.35,
@@ -3016,8 +3422,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       const bikeRightX = -rightX, bikeRightZ = -rightZ;
       const rollTarget = game.onFoot ? 0 : THREE.MathUtils.clamp(
         Math.atan2(
-          surfaceAt(p.x + bikeRightX * 0.45, p.z + bikeRightZ * 0.45)
-            - surfaceAt(p.x - bikeRightX * 0.45, p.z - bikeRightZ * 0.45),
+          surfaceAt(p.x + bikeRightX * 0.45, p.z + bikeRightZ * 0.45, surfaceRoads)
+            - surfaceAt(p.x - bikeRightX * 0.45, p.z - bikeRightZ * 0.45, surfaceRoads),
           0.9,
         ),
         -0.35,
@@ -3066,33 +3472,40 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         }
       }
 
-      let prompt: { label: string; kind: 'tea' | 'temple' | 'viewpoint' | 'mount' | 'npc' } | null = null;
-      if (game.onFoot && Math.hypot(f.x - p.x, f.z - p.z) < 4.8) {
-        prompt = { label: 'Mount motorcycle', kind: 'mount' };
+      let prompt: InteractionPrompt | null = null;
+      if (game.sitting) {
+        prompt = { label: 'Stand up', kind: 'bench' };
+      } else if (game.onFoot && Math.hypot(f.x - p.x, f.z - p.z) < Math.max(4.8, spec.length * 0.8 + 2.2)) {
+        prompt = { label: `Enter ${spec.name}`, kind: 'mount' };
       } else {
         if (game.onFoot) {
-          const npcSpots = [
-            { x: durbarCenter[0] - 3.4, z: durbarCenter[1] - 11.4, name: 'Asha', role: 'Kirāna shopkeeper', lines: ['Namaste! I sell tea, rice, and a little bit of every story in Asan.', 'The old lanes are busy today. Take the wider road if you are riding to Pashupatinath.', 'Have a good journey, and keep your helmet on!'] },
-            { x: durbarCenter[0] - 15.2, z: durbarCenter[1] - 6.6, name: 'Maya', role: 'Vegetable vendor', lines: ['Fresh vegetables today, brother or sister!', 'Durbar Square is beautiful early in the morning, before the crowds arrive.', 'Thank you—come back for tomatoes when the sun gets low.'] },
-            { x: durbarCenter[0] + 12.8, z: durbarCenter[1] - 6.7, name: 'Laxmi', role: 'Market visitor', lines: ['Namaste! Are you exploring the old city by bike?', 'The best view is near the square, but walk slowly—there are many small shrines here.', 'Enjoy Kathmandu!'] },
-          ];
-          for (const npc of npcSpots) {
-            if (Math.hypot(activeX - npc.x, activeZ - npc.z) < 4.2) {
-              prompt = { label: `Talk to ${npc.name} · ${npc.role}`, kind: 'npc' };
+          for (const npc of DURBAR_NPCS) {
+            if (Math.hypot(activeX - (durbarCenter[0] + npc.offsetX), activeZ - (durbarCenter[1] + npc.offsetZ)) < 4.2) {
+              prompt = { id: npc.id, label: `Namaste · Talk to ${npc.name} (${npc.role})`, kind: 'npc' };
               break;
             }
           }
+          if (!prompt) {
+            for (const spot of DURBAR_CULTURAL_SPOTS) {
+              if (Math.hypot(activeX - (durbarCenter[0] + spot.offsetX), activeZ - (durbarCenter[1] + spot.offsetZ)) < spot.radius) {
+                prompt = { id: spot.id, label: spot.label, kind: spot.kind, costNpr: spot.costNpr, xpGain: spot.xpGain };
+                break;
+              }
+            }
+          }
         }
-        for (const stall of teaStallsRef.current) {
-          if (Math.hypot(activeX - stall.x, activeZ - stall.z) < 5.5) {
-            prompt = { label: 'Sip chiya (+15 XP)', kind: 'tea' };
-            break;
+        if (!prompt) {
+          for (const stall of teaStallsRef.current) {
+            if (Math.hypot(activeX - stall.x, activeZ - stall.z) < 5.5) {
+              prompt = { label: 'Drink hot chiya · NPR 30', kind: 'tea', costNpr: 30, xpGain: 15 };
+              break;
+            }
           }
         }
         if (!prompt) {
           const dharaharaLocal = localPoint({ lon: 85.31245, lat: 27.70072 });
           if (Math.hypot(activeX - dharaharaLocal[0], activeZ - dharaharaLocal[1]) < 22) {
-            prompt = { label: 'Take in Dharahara view (+20 XP)', kind: 'viewpoint' };
+            prompt = { label: 'Take in Dharahara view (+20 XP)', kind: 'viewpoint', xpGain: 20 };
           }
         }
         if (!prompt) {
@@ -3100,7 +3513,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
             if (lm.kind !== 'place_of_worship') continue;
             const [lx, lz] = localPoint({ lon: lm.lon, lat: lm.lat });
             if (Math.hypot(activeX - lx, activeZ - lz) < 15) {
-              prompt = { label: `Ring bell · ${lm.name} (+15 XP)`, kind: 'temple' };
+              prompt = { label: `Ring bell · ${lm.name} (+15 XP)`, kind: 'temple', xpGain: 15 };
               break;
             }
           }
@@ -3112,21 +3525,45 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     if (gameEvents.interactPulse) {
       gameEvents.interactPulse = false;
       const prompt = game.interactionPrompt;
-      if (prompt && elapsed - lastInteractAt.current > 1.5) {
+      if (prompt && elapsed - lastInteractAt.current > 1.0) {
         lastInteractAt.current = elapsed;
-        if (prompt.kind === 'tea') { game.addXp(15); engineSoundChime('tea'); engineSoundShopBell(activeX, activeZ); }
-        else if (prompt.kind === 'temple') { game.addXp(15); engineSoundChime('pickup'); }
-        else if (prompt.kind === 'viewpoint') { game.addXp(20); engineSoundChime('discover'); }
-        else if (prompt.kind === 'npc') {
-          const npcSpots = [
-            { x: durbarCenter[0] - 3.4, z: durbarCenter[1] - 11.4, name: 'Asha', role: 'Kirāna shopkeeper', lines: ['Namaste! I sell tea, rice, and a little bit of every story in Asan.', 'The old lanes are busy today. Take the wider road if you are riding to Pashupatinath.', 'Have a good journey, and keep your helmet on!'] },
-            { x: durbarCenter[0] - 15.2, z: durbarCenter[1] - 6.6, name: 'Maya', role: 'Vegetable vendor', lines: ['Fresh vegetables today, brother or sister!', 'Durbar Square is beautiful early in the morning, before the crowds arrive.', 'Thank you—come back for tomatoes when the sun gets low.'] },
-            { x: durbarCenter[0] + 12.8, z: durbarCenter[1] - 6.7, name: 'Laxmi', role: 'Market visitor', lines: ['Namaste! Are you exploring the old city by bike?', 'The best view is near the square, but walk slowly—there are many small shrines here.', 'Enjoy Kathmandu!'] },
-          ];
-          const npc = npcSpots.find((item) => Math.hypot(activeX - item.x, activeZ - item.z) < 4.2);
+        if (prompt.kind === 'tea') {
+          if (game.spendNpr(prompt.costNpr ?? 30)) {
+            engineSoundChime('tea'); engineSoundShopBell(activeX, activeZ);
+            game.showToast('Hot Masala Chiya', 'Warm tea from a local stall (NPR 30)', 15);
+            const b = npcDialogueManager.trigger({ nowSec: performance.now() / 1000, npcKey: 'chiya-stall', trigger: 'shop_interact', force: true });
+            if (b) game.setNpcBubble(b);
+          } else {
+            engineSoundChime('fail');
+            game.showToast('Not enough NPR', 'Complete a mission to earn NPR');
+          }
+        } else if (prompt.kind === 'temple') {
+          engineSoundChime('pray');
+          game.showToast('Temple Bell', 'Peaceful resonance across the courtyard', 15);
+          const b = npcDialogueManager.trigger({ nowSec: performance.now() / 1000, npcKey: 'temple-bell', trigger: 'temple_interact', force: true });
+          if (b) game.setNpcBubble(b);
+        } else if (prompt.kind === 'viewpoint') {
+          engineSoundChime('discover');
+          game.showToast('Panoramic View', 'Looking across Kathmandu Valley', 20);
+        } else if (prompt.kind === 'bench') {
+          game.setSitting(!game.sitting);
+          if (!game.sitting) game.showToast('Standing up', 'Ready to explore again');
+        } else if (prompt.kind === 'npc' && prompt.id) {
+          const npc = DURBAR_NPCS.find((item) => item.id === prompt.id);
           if (npc) {
             engineSoundDialogue();
             game.openDialogue(npc.name, npc.role, npc.lines);
+          }
+        } else if (prompt.id) {
+          const spot = DURBAR_CULTURAL_SPOTS.find((item) => item.id === prompt.id);
+          if (spot) {
+            if (spot.costNpr > 0 && !game.spendNpr(spot.costNpr)) {
+              engineSoundChime('fail');
+              game.showToast('Not enough NPR', `Need NPR ${spot.costNpr}`);
+            } else {
+              engineSoundChime(spot.kind === 'prayer_wheel' || spot.kind === 'butter_lamp' ? 'pray' : 'spend');
+              game.showToast(spot.label.split('·')[0].trim(), spot.toast, spot.xpGain);
+            }
           }
         }
       }
@@ -3186,22 +3623,25 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
 
       if (game.onFoot) {
         const walkBob = speedAbs > 0.2 ? Math.sin(elapsed * 9.5) * 0.045 : 0;
+        const eyeY = game.sitting ? 1.05 : 1.65;
         if (cameraMode === 'follow') {
-          view.set(f.x - fwdX * 4.4, activeGroundY + 2.35, f.z - fwdZ * 4.4);
-          look.set(f.x + fwdX * 6, activeGroundY + 1.35, f.z + fwdZ * 6);
+          view.set(f.x - fwdX * 4.4, activeGroundY + (game.sitting ? 1.75 : 2.35), f.z - fwdZ * 4.4);
+          look.set(f.x + fwdX * 6, activeGroundY + (game.sitting ? 0.95 : 1.35), f.z + fwdZ * 6);
         } else {
-          view.set(f.x + fwdX * 0.12, activeGroundY + 1.65 + walkBob, f.z + fwdZ * 0.12);
-          look.set(f.x + fwdX * 16, activeGroundY + 1.55 + walkBob * 0.4, f.z + fwdZ * 16);
+          view.set(f.x + fwdX * 0.12, activeGroundY + eyeY + walkBob, f.z + fwdZ * 0.12);
+          look.set(f.x + fwdX * 16, activeGroundY + eyeY - 0.1 + walkBob * 0.4, f.z + fwdZ * 16);
         }
       } else if (cameraMode === 'cockpit') {
-        view.set(p.x - fwdX * 0.06, groundY + 1.44 + shake, p.z - fwdZ * 0.06);
-        look.set(p.x + fwdX * 26, groundY + 1.18 + shake, p.z + fwdZ * 26);
+        const cockpitFwd = spec.showRider ? -0.06 : spec.length * 0.12;
+        view.set(p.x + fwdX * cockpitFwd, groundY + spec.cockpitHeight + shake, p.z + fwdZ * cockpitFwd);
+        look.set(p.x + fwdX * 26, groundY + spec.cockpitHeight - 0.22 + shake, p.z + fwdZ * 26);
       } else if (cameraMode === 'first') {
-        view.set(p.x + fwdX * 0.35, groundY + 1.62 + shake, p.z + fwdZ * 0.35);
-        look.set(p.x + fwdX * 28, groundY + 1.35 + shake, p.z + fwdZ * 28);
+        const eyeFwd = spec.showRider ? 0.35 : spec.length * 0.18;
+        view.set(p.x + fwdX * eyeFwd, groundY + spec.eyeHeight + shake, p.z + fwdZ * eyeFwd);
+        look.set(p.x + fwdX * 28, groundY + spec.eyeHeight - 0.2 + shake, p.z + fwdZ * 28);
       } else {
-        view.set(p.x - fwdX * 10, groundY + 4.1 + shake, p.z - fwdZ * 10);
-        look.set(p.x + fwdX * 12, groundY + 1.45, p.z + fwdZ * 12);
+        view.set(p.x - fwdX * spec.cameraDist, groundY + spec.cameraHeight + shake, p.z - fwdZ * spec.cameraDist);
+        look.set(p.x + fwdX * 12, groundY + Math.max(1.35, spec.height * 0.72), p.z + fwdZ * 12);
       }
 
       if (cameraMode === 'follow') {
@@ -3230,13 +3670,31 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         state.camera.position.lerp(view, 1 - Math.exp(-dt * lerpRate));
       }
       if (cameraMode === 'follow') {
-        const cameraBuildings = queryGrid(spatialIndex.buildings, state.camera.position.x, state.camera.position.z, 0.6);
+        const nearby = queryGrid(spatialIndex.buildings, state.camera.position.x, state.camera.position.z, 0.8);
         if (cameraInsideBuilding(
           state.camera.position.x,
           state.camera.position.y,
           state.camera.position.z,
-          cameraBuildings,
-        )) state.camera.position.copy(view);
+          nearby,
+        )) {
+          const wall = nearestWallInfo(state.camera.position.x, state.camera.position.z, nearby);
+          if (wall.found) {
+            state.camera.position.x += wall.nx * (wall.dist + 0.55);
+            state.camera.position.z += wall.nz * (wall.dist + 0.55);
+          } else {
+            state.camera.position.copy(view);
+          }
+        }
+      } else {
+        // Also prevent first-person / cockpit camera from clipping inside any wall!
+        const nearbyCam = queryGrid(spatialIndex.buildings, state.camera.position.x, state.camera.position.z, 0.8);
+        if (cameraInsideBuilding(state.camera.position.x, state.camera.position.y, state.camera.position.z, nearbyCam)) {
+          const wall = nearestWallInfo(state.camera.position.x, state.camera.position.z, nearbyCam);
+          if (wall.found) {
+            state.camera.position.x += wall.nx * (wall.dist + 0.55);
+            state.camera.position.z += wall.nz * (wall.dist + 0.55);
+          }
+        }
       }
       state.camera.lookAt(look);
       if (!game.onFoot && (cameraMode === 'cockpit' || cameraMode === 'first')) {
@@ -3254,7 +3712,8 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
 
   const lights = LIGHTING[timeOfDay];
   const wCfg = WEATHER_CONFIG[weather];
-  const dusk = timeOfDay === 'dusk';
+  const dusk = timeOfDay === 'dusk' || timeOfDay === 'night';
+  const vehicleLit = headlightsOn || dusk;
   const sunDirection = useMemo(() => new THREE.Vector3(...lights.sunPos).normalize(), [lights.sunPos]);
   const effectiveLights = useMemo<LightingPreset>(() => {
     const baseFog = new THREE.Color(lights.fog);
@@ -3289,9 +3748,11 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
     weather === 'fog' ? 0.0085
       : weather === 'rain' ? 0.0042
         : weather === 'haze' ? 0.0024
-          : timeOfDay === 'dusk' ? 0.0014
-            : timeOfDay === 'golden' ? 0.00095
-              : 0.00085;
+          : weather === 'cloudy' ? 0.0016
+            : timeOfDay === 'night' ? 0.0019
+              : timeOfDay === 'dusk' ? 0.0014
+                : timeOfDay === 'golden' || timeOfDay === 'sunrise' ? 0.00095
+                  : 0.00085;
 
   // Physical outdoor PBR environment: atmospheric sky dome + warm earth bounce.
   // Gives metal, glass and plaster realistic sky reflections instead of studio light panels.
@@ -3336,11 +3797,11 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
       {photoMode && (
         <OrbitControls
           makeDefault
-          target={[onFoot ? footPos.current.x : position.current.x, (onFoot ? surfaceAt(footPos.current.x, footPos.current.z) : surfaceAt(position.current.x, position.current.z)) + 1.3, onFoot ? footPos.current.z : position.current.z]}
-          enablePan={false}
-          minDistance={2.2}
-          maxDistance={60}
-          maxPolarAngle={Math.PI * 0.49}
+          target={[onFoot ? footPos.current.x : position.current.x, (onFoot ? surfaceAt(footPos.current.x, footPos.current.z) : surfaceAt(position.current.x, position.current.z)) + photoHeight, onFoot ? footPos.current.z : position.current.z]}
+          enablePan
+          minDistance={Math.max(1.8, 3.2 / photoZoom)}
+          maxDistance={Math.max(20, 68 / photoZoom)}
+          maxPolarAngle={Math.PI * 0.495}
         />
       )}
       {!LOW_POWER && (
@@ -3358,9 +3819,9 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         />
       )}
       <MountainSkyline focus={chunkFocus} dusk={dusk} />
-      <Ground roads={roads} terrain={terrain} roadRoughness={wCfg.roadRoughness} asphaltPbr={asphaltPbr} cobblePbr={cobblePbr} />
-      <GrassCover roads={roads} buildings={treeBuildings} focus={chunkFocus} />
-      <Water items={realWater} />
+      <Ground roads={roads} terrain={terrain} focus={chunkFocus} roadRoughness={wCfg.roadRoughness} asphaltPbr={asphaltPbr} cobblePbr={cobblePbr} />
+      <GrassCover roads={roads} buildings={treeBuildings} focus={chunkFocus} terrainReady={Boolean(terrain)} />
+      <Water items={realWater} focus={chunkFocus} />
       <group>
         {renderBuildings.map((way) => heroBuildingIds.has(way.id) ? null : (
           <Building key={way.id} way={way} terrain={terrain} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />
@@ -3370,13 +3831,15 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         <KathmanduBuildingAsset
           key={way.id}
           way={way}
+          roads={roads}
+          terrainReady={Boolean(terrain)}
           fallback={<Building way={way} terrain={terrain} brickPbr={brickPbr} plasterPbr={plasterPbr} roofPbr={roofPbr} textureVersion={textureVersion} />}
         />
       ))}
       {showColliderDebug && <ColliderDebug buildings={queryGrid(spatialIndex.buildings, chunkFocus.x, chunkFocus.z, 55)} />}
-      <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} />
+      <FacadeDetails buildings={facadeBuildings} dusk={dusk} shutterPbr={shutterPbr} terrainReady={Boolean(terrain)} />
       <StreetTrees roads={roads} nearbyBuildings={treeBuildings} />
-      <StreetKit roads={streetPropRoads} focus={chunkFocus} detailRadius={LOW_POWER ? 78 : 112} toLocal={toLocal} groundY={groundHeight} collides={collidesCb} widthOf={widthOfCb} dusk={dusk} polesRef={poleRef} teaStallsRef={teaStallsRef} lowPower={LOW_POWER} />
+      <StreetKit key={terrain ? 'kit-dem' : 'kit-flat'} roads={streetPropRoads} focus={chunkFocus} detailRadius={LOW_POWER ? 78 : 112} toLocal={toLocal} groundY={groundHeight} collides={collidesCb} widthOf={widthOfCb} dusk={dusk} polesRef={poleRef} teaStallsRef={teaStallsRef} lowPower={LOW_POWER} />
       <Life roads={trafficRoads} signals={realSignals} toLocal={toLocal} groundY={groundHeight} widthOf={widthOfCb} plaza={[durbarCenter[0], durbarCenter[1]]} lifeRef={lifeRef} collides={collidesCb} lowPower={LOW_POWER} />
       <Temples landmarks={chunkLandmarks} focus={chunkFocus} toLocal={toLocal} groundY={groundHeight} limit={LOW_POWER ? 3 : 5} />
       {(() => { const lm = chunkLandmarks.find((l) => /taleju temple/i.test(l.name)); const [px, pz] = lm ? toLocal(lm.lon, lm.lat) : toLocal(85.307922, 27.704951); return <DurbarPagoda x={px} z={pz} groundY={groundHeight} />; })()}
@@ -3390,7 +3853,7 @@ function GameScene({ world, started, terrain }: { world: OSMWorld; started: bool
         />
       )}
       <group ref={root}>
-        <Vehicle dusk={dusk} hideRider={hideRider} showCockpit={showCockpit} rootRef={root} />
+        <Vehicle lit={vehicleLit} hideRider={hideRider} showCockpit={showCockpit} rootRef={root} />
       </group>
       <WalkerAvatar poseRef={walkerPoseRef} />
       {LOCATIONS.filter((place) => place.city === 'kathmandu').filter((place) => {
